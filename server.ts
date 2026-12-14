@@ -11,6 +11,7 @@ import {
   consumeOAuthState,
   createOAuthState,
   deleteSessionToken,
+  getAppUrl,
   getRedirectUri,
   getSessionToken,
   isAllowedRequestOrigin,
@@ -18,6 +19,19 @@ import {
   saveSessionToken,
 } from './server/oauthHelpers.ts';
 import { pushProjectToGitHub } from './server/githubProjectSync.ts';
+import {
+  generatePermanentKeystore,
+  getGitHubAndroidSigningStatus,
+  inspectKeystoreBuffer,
+  sanitizeAlias,
+  upsertGitHubActionsSecrets,
+} from './server/androidSigning.ts';
+import {
+  buildSanitizedDevHealthReport,
+  isDevHealthAllowed,
+} from './server/devDiagnostics.ts';
+
+const ANDROID_PACKAGE_ID = 'id.sch.guruadminpro.app';
 
 const GITHUB_AUTHORIZE_URL = 'https://github.com/login/oauth/authorize';
 const GITHUB_TOKEN_URL = 'https://github.com/login/oauth/access_token';
@@ -73,8 +87,18 @@ const STATE_COOKIE_BASE = {
   path: '/auth/callback',
 };
 
+function resolveRequestOrigin(req: express.Request): string | undefined {
+  const protoRaw = req.headers['x-forwarded-proto'];
+  const hostRaw = req.headers['x-forwarded-host'] || req.headers.host;
+  const proto = typeof protoRaw === 'string' ? protoRaw.split(',')[0]?.trim() : req.protocol;
+  const host = typeof hostRaw === 'string' ? hostRaw.split(',')[0]?.trim() : '';
+  if (!host) return undefined;
+  const scheme = proto === 'https' || proto === 'http' ? proto : 'https';
+  return `${scheme}://${host}`;
+}
+
 // 1. Return GitHub OAuth authorization URL and set browser-bound state nonce cookie
-app.get('/api/auth/url', (_req, res) => {
+app.get('/api/auth/url', (req, res) => {
   const clientId = process.env['GITHUB_CLIENT_ID'];
   if (!clientId) {
     res.status(500).json({
@@ -89,9 +113,10 @@ app.get('/api/auth/url', (_req, res) => {
     maxAge: 10 * 60 * 1000,
   });
 
+  const redirectUri = getRedirectUri('/auth/callback', resolveRequestOrigin(req));
   const params = new URLSearchParams({
     client_id: clientId,
-    redirect_uri: getRedirectUri('/auth/callback'),
+    redirect_uri: redirectUri,
     response_type: 'code',
     scope: GITHUB_SCOPE,
     state,
@@ -128,7 +153,7 @@ app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
         client_id: process.env['GITHUB_CLIENT_ID'] || '',
         client_secret: process.env['GITHUB_CLIENT_SECRET'] || '',
         code,
-        redirect_uri: getRedirectUri('/auth/callback'),
+        redirect_uri: getRedirectUri('/auth/callback', resolveRequestOrigin(req)),
       }),
     });
 
@@ -164,10 +189,13 @@ app.get('/api/auth/status', async (req, res) => {
   const configured = Boolean(
     process.env['GITHUB_CLIENT_ID'] && process.env['GITHUB_CLIENT_SECRET'],
   );
+  const reqOrigin = resolveRequestOrigin(req);
+  const homepageUrl = getAppUrl(reqOrigin);
+  const callbackUrl = getRedirectUri('/auth/callback', reqOrigin);
   const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
   const token = getSessionToken(sid);
   if (!token) {
-    res.json({ connected: false, configured, user: null });
+    res.json({ connected: false, configured, user: null, homepageUrl, callbackUrl });
     return;
   }
 
@@ -178,7 +206,7 @@ app.get('/api/auth/status', async (req, res) => {
     if (!userResp.ok) {
       deleteSessionToken(sid);
       res.clearCookie(SESSION_COOKIE_NAME, BASE_COOKIE_OPTIONS);
-      res.json({ connected: false, configured, user: null });
+      res.json({ connected: false, configured, user: null, homepageUrl, callbackUrl });
       return;
     }
     const profile = (await userResp.json()) as {
@@ -190,6 +218,8 @@ app.get('/api/auth/status', async (req, res) => {
     res.json({
       connected: true,
       configured,
+      homepageUrl,
+      callbackUrl,
       user: {
         login: profile.login,
         name: profile.name || profile.login,
@@ -198,7 +228,7 @@ app.get('/api/auth/status', async (req, res) => {
       },
     });
   } catch {
-    res.json({ connected: true, configured, user: null });
+    res.json({ connected: true, configured, user: null, homepageUrl, callbackUrl });
   }
 });
 
@@ -476,7 +506,7 @@ app.get('/api/github/backup', async (req, res) => {
   }
 });
 
-// 9. Inspect native build workflow runs on a connected repository
+// 9. Inspect native build workflow runs and latest direct APK release on a connected repository
 app.get('/api/github/workflows', async (req, res) => {
   const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
   const token = getSessionToken(sid);
@@ -493,15 +523,68 @@ app.get('/api/github/workflows', async (req, res) => {
 
   try {
     const runsUrl = `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/workflows/build-native-apps.yml/runs?per_page=5`;
-    const ghResp = await fetch(runsUrl, { headers: githubHeaders(token) });
-    if (ghResp.status === 404) {
-      res.json({ available: false, runs: [] });
+    const releaseUrl = `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/tags/latest-android-apk`;
+
+    const [ghResp, releaseResp] = await Promise.all([
+      fetch(runsUrl, { headers: githubHeaders(token) }),
+      fetch(releaseUrl, { headers: githubHeaders(token) }).catch(() => null),
+    ]);
+
+    let latestRelease: {
+      tagName: string;
+      htmlUrl: string;
+      apkName: string;
+      apkUrl: string;
+      assetId: number;
+      sizeInBytes: number;
+      updatedAt: string;
+      sha256Fingerprint: string | null;
+      signingMode: string | null;
+      adiStatus: string | null;
+    } | null = null;
+
+    if (releaseResp && releaseResp.ok) {
+      const relData = (await releaseResp.json()) as {
+        tag_name?: string;
+        html_url?: string;
+        body?: string;
+        published_at?: string;
+        assets?: Array<{
+          id: number;
+          name: string;
+          size: number;
+          browser_download_url: string;
+          updated_at?: string;
+        }>;
+      };
+      const apkAsset = (relData.assets || []).find((a) =>
+        a.name.toLowerCase().endsWith('.apk'),
+      );
+      if (apkAsset && relData.html_url) {
+        const bodyText = relData.body || '';
+        const shaMatch = bodyText.match(/SHA-256 Fingerprint:\*?\*?\s*`([^`]+)`/i);
+        const modeMatch = bodyText.match(/Mode Signing:\*?\*?\s*([^\n\r]+)/i);
+        const adiMatch = bodyText.match(/ADI Ownership Asset:\*?\*?\s*([^\n\r]+)/i);
+        latestRelease = {
+          tagName: relData.tag_name || 'latest-android-apk',
+          htmlUrl: relData.html_url,
+          apkName: apkAsset.name,
+          apkUrl: apkAsset.browser_download_url,
+          assetId: apkAsset.id,
+          sizeInBytes: apkAsset.size,
+          updatedAt: apkAsset.updated_at || relData.published_at || '',
+          sha256Fingerprint: shaMatch?.[1]?.trim() || null,
+          signingMode: modeMatch?.[1]?.trim() || null,
+          adiStatus: adiMatch?.[1]?.trim() || null,
+        };
+      }
+    }
+
+    if (ghResp.status === 404 || !ghResp.ok) {
+      res.json({ available: false, runs: [], latestRelease });
       return;
     }
-    if (!ghResp.ok) {
-      res.json({ available: false, runs: [] });
-      return;
-    }
+
     const data = (await ghResp.json()) as {
       workflow_runs?: Array<{
         id: number;
@@ -540,9 +623,58 @@ app.get('/api/github/workflows', async (req, res) => {
         createdAt: r.created_at,
         artifacts: latestCompleted && r.id === latestCompleted.id ? latestArtifacts : [],
       })),
+      latestRelease,
     });
   } catch {
-    res.json({ available: false, runs: [] });
+    res.json({ available: false, runs: [], latestRelease: null });
+  }
+});
+
+// 9b. Stream direct .apk release asset (works for both private and public GitHub repos)
+app.get('/api/github/release-apk', async (req, res) => {
+  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+  const token = getSessionToken(sid);
+  if (!token) {
+    res.status(401).json({ error: 'Belum terhubung ke GitHub.' });
+    return;
+  }
+
+  const owner = req.query['owner'];
+  const repo = req.query['repo'];
+  const assetIdRaw = req.query['assetId'];
+  if (!isSafeSlug(owner) || !isSafeSlug(repo)) {
+    res.status(400).json({ error: 'Parameter owner atau repo tidak valid.' });
+    return;
+  }
+  if (typeof assetIdRaw !== 'string' || !/^\d{1,20}$/.test(assetIdRaw)) {
+    res.status(400).json({ error: 'ID aset APK tidak valid.' });
+    return;
+  }
+
+  try {
+    const assetUrl = `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/assets/${assetIdRaw}`;
+    const ghResp = await fetch(assetUrl, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/octet-stream',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'Guru-Admin-Pro-App',
+      },
+      redirect: 'follow',
+    });
+
+    if (!ghResp.ok) {
+      res.status(ghResp.status).json({ error: 'Gagal mengunduh file .APK dari GitHub Release.' });
+      return;
+    }
+
+    const buf = Buffer.from(await ghResp.arrayBuffer());
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', 'attachment; filename="GURU-ADMIN-PRO.apk"');
+    res.setHeader('Content-Length', String(buf.length));
+    res.send(buf);
+  } catch {
+    res.status(500).json({ error: 'Kesalahan jaringan saat mengunduh .APK dari GitHub.' });
   }
 });
 
@@ -636,6 +768,283 @@ app.post('/api/github/push-project', async (req, res) => {
         : 'Gagal mengirim kode proyek dan workflow APK ke GitHub.';
     res.status(500).json({ error: message });
   }
+});
+
+// 12. Inspect GitHub Actions Secrets status for permanent Android signing
+app.get('/api/github/android-signing/status', async (req, res) => {
+  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+  const token = getSessionToken(sid);
+  if (!token) {
+    res.status(401).json({ error: 'Belum terhubung ke GitHub.' });
+    return;
+  }
+
+  const owner = req.query['owner'];
+  const repo = req.query['repo'];
+  if (!isSafeSlug(owner) || !isSafeSlug(repo)) {
+    res.status(400).json({ error: 'Parameter owner atau repo tidak valid.' });
+    return;
+  }
+
+  try {
+    const status = await getGitHubAndroidSigningStatus({ token, owner, repo });
+    res.json({ ok: true, packageId: ANDROID_PACKAGE_ID, status });
+  } catch (err) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : 'Gagal memeriksa status keystore di GitHub Secrets.';
+    res.status(500).json({ error: message });
+  }
+});
+
+// 13. Generate a permanent PKCS12 keystore, compute SHA-256, and save to GitHub Actions Secrets
+app.post('/api/github/android-signing/generate', async (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+  const token = getSessionToken(sid);
+  if (!token) {
+    res.status(401).json({ error: 'Belum terhubung ke GitHub.' });
+    return;
+  }
+
+  const { owner, repo, alias, password, schoolName, locality, state } = (req.body ||
+    {}) as {
+    owner?: unknown;
+    repo?: unknown;
+    alias?: unknown;
+    password?: unknown;
+    schoolName?: unknown;
+    locality?: unknown;
+    state?: unknown;
+  };
+  if (!isSafeSlug(owner) || !isSafeSlug(repo)) {
+    res.status(400).json({ error: 'Parameter owner atau repo tidak valid.' });
+    return;
+  }
+
+  try {
+    const cleanOrg =
+      typeof schoolName === 'string' && schoolName.trim()
+        ? schoolName.trim().slice(0, 80)
+        : 'SMAN 1 CILAMAYA';
+    const generated = await generatePermanentKeystore({
+      alias: typeof alias === 'string' && alias.trim() ? alias : 'guruadminpro',
+      password:
+        typeof password === 'string' && password.trim() ? password.trim() : undefined,
+      dname: {
+        commonName: 'GURU ADMIN PRO',
+        organizationalUnit: cleanOrg,
+        organization: cleanOrg,
+        locality:
+          typeof locality === 'string' && locality.trim()
+            ? locality.trim().slice(0, 60)
+            : 'Karawang',
+        state:
+          typeof state === 'string' && state.trim()
+            ? state.trim().slice(0, 60)
+            : 'Jawa Barat',
+        country: 'ID',
+      },
+    });
+
+    const savedSecrets = await upsertGitHubActionsSecrets({
+      token,
+      owner,
+      repo,
+      secrets: {
+        ANDROID_KEYSTORE_BASE64: generated.keystoreBase64,
+        ANDROID_KEYSTORE_PASSWORD: generated.password,
+        ANDROID_KEY_ALIAS: generated.alias,
+        ANDROID_KEY_PASSWORD: generated.password,
+      },
+    });
+
+    res.json({
+      ok: true,
+      packageId: ANDROID_PACKAGE_ID,
+      alias: generated.alias,
+      password: generated.password,
+      keystoreBase64: generated.keystoreBase64,
+      sha256Fingerprint: generated.sha256Fingerprint,
+      sha1Fingerprint: generated.sha1Fingerprint,
+      subject: generated.subject,
+      validityDays: generated.validityDays,
+      savedSecrets,
+    });
+  } catch (err) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : 'Gagal membuat dan menyimpan keystore permanen ke GitHub.';
+    res.status(400).json({ error: message });
+  }
+});
+
+// 14. Import an existing keystore file (.keystore/.p12/.jks) and save to GitHub Actions Secrets
+app.post('/api/github/android-signing/upload', async (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+  const token = getSessionToken(sid);
+  if (!token) {
+    res.status(401).json({ error: 'Belum terhubung ke GitHub.' });
+    return;
+  }
+
+  const { owner, repo, keystoreBase64, keystorePassword, keyAlias, keyPassword } =
+    (req.body || {}) as {
+      owner?: unknown;
+      repo?: unknown;
+      keystoreBase64?: unknown;
+      keystorePassword?: unknown;
+      keyAlias?: unknown;
+      keyPassword?: unknown;
+    };
+  if (!isSafeSlug(owner) || !isSafeSlug(repo)) {
+    res.status(400).json({ error: 'Parameter owner atau repo tidak valid.' });
+    return;
+  }
+  if (typeof keystoreBase64 !== 'string' || !keystoreBase64.trim()) {
+    res.status(400).json({ error: 'File keystore (base64) wajib diunggah.' });
+    return;
+  }
+  if (keystoreBase64.length > 1_500_000) {
+    res.status(400).json({ error: 'Ukuran file keystore melebihi batas 1 MB.' });
+    return;
+  }
+  if (typeof keystorePassword !== 'string' || !keystorePassword) {
+    res.status(400).json({ error: 'Password keystore wajib diisi.' });
+    return;
+  }
+
+  try {
+    const safeAlias = sanitizeAlias(
+      typeof keyAlias === 'string' ? keyAlias : undefined,
+    );
+    const cleanBase64 = keystoreBase64.replace(/\s+/g, '');
+    const buffer = Buffer.from(cleanBase64, 'base64');
+    const inspected = await inspectKeystoreBuffer(buffer, keystorePassword);
+    if (inspected.format === 'UNKNOWN') {
+      res.status(400).json({
+        error: 'Format keystore tidak dikenali. Gunakan file .keystore, .p12, atau .jks yang valid.',
+      });
+      return;
+    }
+
+    const effectiveKeyPass =
+      typeof keyPassword === 'string' && keyPassword
+        ? keyPassword
+        : keystorePassword;
+
+    const savedSecrets = await upsertGitHubActionsSecrets({
+      token,
+      owner,
+      repo,
+      secrets: {
+        ANDROID_KEYSTORE_BASE64: cleanBase64,
+        ANDROID_KEYSTORE_PASSWORD: keystorePassword,
+        ANDROID_KEY_ALIAS: safeAlias,
+        ANDROID_KEY_PASSWORD: effectiveKeyPass,
+      },
+    });
+
+    res.json({
+      ok: true,
+      packageId: ANDROID_PACKAGE_ID,
+      format: inspected.format,
+      sha256Fingerprint: inspected.sha256Fingerprint,
+      sha1Fingerprint: inspected.sha1Fingerprint,
+      subject: inspected.subject,
+      alias: safeAlias,
+      savedSecrets,
+    });
+  } catch (err) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : 'Gagal memverifikasi atau menyimpan keystore ke GitHub.';
+    res.status(400).json({ error: message });
+  }
+});
+
+// 15. Save Android Developer Console ownership snippet (adi-registration.properties) to GitHub Secrets
+app.post('/api/github/android-signing/adi', async (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+  const token = getSessionToken(sid);
+  if (!token) {
+    res.status(401).json({ error: 'Belum terhubung ke GitHub.' });
+    return;
+  }
+
+  const { owner, repo, content } = (req.body || {}) as {
+    owner?: unknown;
+    repo?: unknown;
+    content?: unknown;
+  };
+  if (!isSafeSlug(owner) || !isSafeSlug(repo)) {
+    res.status(400).json({ error: 'Parameter owner atau repo tidak valid.' });
+    return;
+  }
+  if (
+    typeof content !== 'string' ||
+    !content.trim() ||
+    content.length > 8192 ||
+    content.includes('\0')
+  ) {
+    res.status(400).json({
+      error: 'Isi adi-registration.properties tidak valid atau kosong.',
+    });
+    return;
+  }
+
+  try {
+    await upsertGitHubActionsSecrets({
+      token,
+      owner,
+      repo,
+      secrets: {
+        ADI_REGISTRATION_PROPERTIES: content.trim(),
+      },
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : 'Gagal menyimpan adi-registration.properties ke GitHub Secrets.';
+    res.status(500).json({ error: message });
+  }
+});
+
+// 16. Backend-enforced developer diagnostics endpoint (strictly blocked on user/production flavor)
+app.get('/api/dev/health', (req, res) => {
+  const headerFlavor =
+    typeof req.headers['x-app-flavor'] === 'string'
+      ? req.headers['x-app-flavor']
+      : undefined;
+  if (
+    !isDevHealthAllowed({
+      serverFlavorEnv: process.env['APP_FLAVOR'],
+      appFlavorHeader: headerFlavor,
+    })
+  ) {
+    res.status(403).json({
+      error: 'Akses diagnostik developer ditolak oleh kebijakan keamanan backend.',
+    });
+    return;
+  }
+
+  res.json(buildSanitizedDevHealthReport(process.env));
 });
 
 async function startServer() {

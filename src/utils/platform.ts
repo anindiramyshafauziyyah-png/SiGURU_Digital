@@ -29,17 +29,17 @@ export interface NativeBuildTarget {
 export const NATIVE_BUILD_TARGETS: NativeBuildTarget[] = [
   {
     id: 'apk',
-    platformLabel: 'HP / Tablet Android',
-    packageFormat: '.APK Android',
-    runtimeLabel: 'Capacitor Android WebView',
+    platformLabel: 'HP / Tablet Android (8.0+ Universal)',
+    packageFormat: '.APK Release',
+    runtimeLabel: 'Capacitor Android WebView (Universal Signed Release)',
     configPath: 'capacitor.config.json',
     commands: [
-      'npm install && npm run build',
-      'npm install --no-save @capacitor/core @capacitor/cli @capacitor/android',
+      'npm install && npm run build:user && npm run build:dev',
+      'npm install --no-save @capacitor/core @capacitor/cli@^9.2.0 @capacitor/android@^9.2.0',
       'npx cap add android && npx cap sync android',
-      'npm run icons:android',
-      'cd android && ./gradlew assembleDebug',
+      'npm run icons:android && npm run android:configure',
+      'cd android && ./gradlew assembleUserRelease assembleDevRelease',
     ],
-    outputHint: 'android/app/build/outputs/apk/debug/app-debug.apk',
+    outputHint: 'release-apk/GURU-ADMIN-PRO.apk & GURU-ADMIN-PRO-DEV.apk (via GitHub Release / Artifacts)',
   },
 ];

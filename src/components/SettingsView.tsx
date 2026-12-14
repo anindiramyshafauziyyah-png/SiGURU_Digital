@@ -7,6 +7,7 @@ import {
   Database,
   Download,
   ExternalLink,
+  FolderGit2,
   KeyRound,
   Moon,
   Palette,
@@ -121,13 +122,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-          Pengaturan Aplikasi, Tema & Sinkronisasi
-        </h1>
-        <p className="text-sm text-slate-600 dark:text-slate-300">
-          Pilih tema warna aplikasi, mode Terang/Gelap, profil akun, daftar mata pelajaran, backup/restore database, dan resolusi konflik sinkronisasi.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+            Pengaturan Aplikasi, Tema & Sinkronisasi
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            Pilih tema warna aplikasi, mode Terang/Gelap, profil akun, daftar mata pelajaran, backup/restore database, dan integrasi GitHub / Build APK.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() =>
+            document
+              .getElementById('github-apk-section')
+              ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          }
+          className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-100 text-white text-xs font-semibold flex items-center gap-2 self-start sm:self-auto shrink-0 cursor-pointer transition-colors"
+        >
+          <FolderGit2 className="w-4 h-4" />
+          <span>Integrasi GitHub &amp; Build APK</span>
+        </button>
       </div>
 
       {/* Appearance & Theme Gallery */}

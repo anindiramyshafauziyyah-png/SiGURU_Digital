@@ -21,7 +21,8 @@ export type NavSection =
   | 'reports'
   | 'master-data'
   | 'import-export'
-  | 'settings';
+  | 'settings'
+  | 'developer-tools';
 
 export interface MasterSheetBinding {
   spreadsheetId: string;

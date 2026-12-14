@@ -50,7 +50,15 @@ export function shouldExcludeEntry(
   }
 
   if (EXCLUDED_FILES.has(baseName)) return true;
-  if (baseName.endsWith('.log')) return true;
+  if (
+    baseName.endsWith('.log') ||
+    baseName.endsWith('.keystore') ||
+    baseName.endsWith('.jks') ||
+    baseName.endsWith('.p12') ||
+    baseName.endsWith('.pem')
+  ) {
+    return true;
+  }
   if (
     (baseName === '.env' || baseName.startsWith('.env.')) &&
     baseName !== '.env.example'

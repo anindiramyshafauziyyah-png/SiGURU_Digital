@@ -1,0 +1,465 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+export type AndroidFlavorTarget = 'both' | 'user' | 'dev';
+
+export interface ConfigureAndroidBuildOptions {
+  androidDir: string;
+  versionCode?: number;
+  versionName?: string;
+  adiRegistrationProperties?: string;
+  flavor?: AndroidFlavorTarget;
+}
+
+export interface ConfigureAndroidBuildResult {
+  appBuildGradleUpdated: boolean;
+  appBuildGradleKtsWritten: boolean;
+  rootBuildGradleUpdated: boolean;
+  stringsXmlUpdated: boolean;
+  kotlinSourcesWritten: boolean;
+  manifestUpdated: boolean;
+  adiRegistrationWritten: boolean;
+  versionCode: number;
+  versionName: string;
+}
+
+const KOTLIN_PLUGIN_VERSION = '2.0.21';
+const APP_NAMESPACE = 'id.sch.guruadminpro.app';
+const DEV_APPLICATION_ID = 'id.sch.guruadminpro.dev';
+
+export function generateAppBuildGradleKts(
+  versionCode: number,
+  versionName: string,
+): string {
+  return `plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+fun extraInt(name: String, default: Int): Int =
+    (rootProject.extensions.extraProperties.takeIf { it.has(name) }?.get(name) as? Number)?.toInt() ?: default
+
+fun extraStr(name: String, default: String): String =
+    rootProject.extensions.extraProperties.takeIf { it.has(name) }?.get(name)?.toString() ?: default
+
+android {
+    namespace = "${APP_NAMESPACE}"
+    compileSdk = extraInt("compileSdkVersion", 35)
+
+    defaultConfig {
+        applicationId = "${APP_NAMESPACE}"
+        minSdk = extraInt("minSdkVersion", 24)
+        targetSdk = extraInt("targetSdkVersion", 35)
+        versionCode = ${versionCode}
+        versionName = "${versionName}"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+            // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+            ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
+        }
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    flavorDimensions += "environment"
+
+    productFlavors {
+        create("user") {
+            dimension = "environment"
+            applicationId = "${APP_NAMESPACE}"
+            resValue("string", "app_name", "GURU ADMIN PRO")
+            resValue("string", "title_activity_main", "GURU ADMIN PRO")
+            buildConfigField("String", "APP_FLAVOR", "\\"user\\"")
+            buildConfigField("boolean", "IS_DEVELOPER_MODE", "false")
+        }
+        create("dev") {
+            dimension = "environment"
+            applicationId = "${DEV_APPLICATION_ID}"
+            resValue("string", "app_name", "GURU ADMIN PRO DEV")
+            resValue("string", "title_activity_main", "GURU ADMIN PRO DEV")
+            buildConfigField("String", "APP_FLAVOR", "\\"dev\\"")
+            buildConfigField("boolean", "IS_DEVELOPER_MODE", "true")
+        }
+    }
+
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
+                ?: project.findProperty("ANDROID_KEYSTORE_PATH")?.toString()
+            val ksPass = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                ?: project.findProperty("ANDROID_KEYSTORE_PASSWORD")?.toString()
+            val ksAlias = System.getenv("ANDROID_KEY_ALIAS")
+                ?: project.findProperty("ANDROID_KEY_ALIAS")?.toString()
+            val keyPass = System.getenv("ANDROID_KEY_PASSWORD")
+                ?: project.findProperty("ANDROID_KEY_PASSWORD")?.toString()
+                ?: ksPass
+
+            if (!ksPath.isNullOrBlank() && !ksPass.isNullOrBlank() && !ksAlias.isNullOrBlank()) {
+                storeFile = file(ksPath)
+                storePassword = ksPass
+                keyAlias = ksAlias
+                keyPassword = keyPass
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            isDebuggable = true
+        }
+        getByName("release") {
+            isMinifyEnabled = false
+            isShrinkResources = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            val releaseSigning = signingConfigs.getByName("release")
+            if (releaseSigning.storeFile != null) {
+                signingConfig = releaseSigning
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
+    }
+
+    kotlinOptions {
+        jvmTarget = "21"
+    }
+}
+
+repositories {
+    flatDir {
+        dirs("../capacitor-cordova-android-plugins/src/main/libs", "libs")
+    }
+}
+
+dependencies {
+    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar"))))
+    implementation("androidx.appcompat:appcompat:\${extraStr("androidxAppCompatVersion", "1.7.0")}")
+    implementation("androidx.coordinatorlayout:coordinatorlayout:\${extraStr("androidxCoordinatorLayoutVersion", "1.2.0")}")
+    implementation("androidx.core:core-splashscreen:\${extraStr("coreSplashScreenVersion", "1.0.1")}")
+    implementation(project(":capacitor-android"))
+    testImplementation("junit:junit:\${extraStr("junitVersion", "4.13.2")}")
+    androidTestImplementation("androidx.test.ext:junit:\${extraStr("androidxJunitVersion", "1.2.1")}")
+    androidTestImplementation("androidx.test.espresso:espresso-core:\${extraStr("androidxEspressoCoreVersion", "3.6.1")}")
+    implementation(project(":capacitor-cordova-android-plugins"))
+}
+
+apply(from = "capacitor.build.gradle")
+
+try {
+    val servicesJSON = file("google-services.json")
+    if (servicesJSON.exists() && servicesJSON.readText().isNotEmpty()) {
+        apply(plugin = "com.google.gms.google-services")
+    }
+} catch (_: Exception) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}
+`;
+}
+
+export function generateMainActivityKt(): string {
+  return `package ${APP_NAMESPACE}
+
+import android.os.Bundle
+import android.webkit.WebView
+import com.getcapacitor.BridgeActivity
+
+class MainActivity : BridgeActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        registerPlugin(AppFlavorPlugin::class.java)
+        super.onCreate(savedInstanceState)
+        // Keamanan produksi: WebView debugging hanya diizinkan pada varian Developer.
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.IS_DEVELOPER_MODE)
+    }
+}
+`;
+}
+
+export function generateAppFlavorPluginKt(): string {
+  return `package ${APP_NAMESPACE}
+
+import com.getcapacitor.JSObject
+import com.getcapacitor.Plugin
+import com.getcapacitor.PluginCall
+import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.CapacitorPlugin
+
+@CapacitorPlugin(name = "AppFlavor")
+class AppFlavorPlugin : Plugin() {
+    @PluginMethod
+    fun getVariantInfo(call: PluginCall) {
+        val ret = JSObject()
+        ret.put("flavor", BuildConfig.APP_FLAVOR)
+        ret.put("applicationId", BuildConfig.APPLICATION_ID)
+        ret.put("appName", context.getString(R.string.app_name))
+        ret.put("versionName", BuildConfig.VERSION_NAME)
+        ret.put("versionCode", BuildConfig.VERSION_CODE)
+        ret.put("isDeveloperMode", BuildConfig.IS_DEVELOPER_MODE)
+        call.resolve(ret)
+    }
+}
+`;
+}
+
+export function patchAppBuildGradle(
+  content: string,
+  versionCode: number,
+  versionName: string,
+): string {
+  let updated = content;
+
+  if (/versionCode\s+\d+/.test(updated)) {
+    updated = updated.replace(/versionCode\s+\d+/, `versionCode ${versionCode}`);
+  }
+  if (/versionName\s+"[^"]*"/.test(updated)) {
+    updated = updated.replace(/versionName\s+"[^"]*"/, `versionName "${versionName}"`);
+  }
+
+  updated = updated.replace(
+    /(release\s*\{[\s\S]*?)minifyEnabled\s+true/,
+    '$1minifyEnabled false',
+  );
+  updated = updated.replace(
+    /(release\s*\{[\s\S]*?)shrinkResources\s+true/,
+    '$1shrinkResources false',
+  );
+
+  return updated;
+}
+
+export function patchRootBuildGradle(content: string): string {
+  if (/kotlin-gradle-plugin|org\.jetbrains\.kotlin\.android/.test(content)) {
+    return content;
+  }
+
+  if (/buildscript\s*\{[\s\S]*?dependencies\s*\{/.test(content)) {
+    return content.replace(
+      /(buildscript\s*\{[\s\S]*?dependencies\s*\{)/,
+      `$1\n        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:${KOTLIN_PLUGIN_VERSION}"`,
+    );
+  }
+
+  if (/plugins\s*\{/.test(content)) {
+    return content.replace(
+      /(plugins\s*\{)/,
+      `$1\n    id 'org.jetbrains.kotlin.android' version '${KOTLIN_PLUGIN_VERSION}' apply false`,
+    );
+  }
+
+  return content;
+}
+
+export function patchStringsXmlForFlavors(content: string): string {
+  // Prevent duplicate resource errors when resValue("string", "app_name", ...)
+  // and resValue("string", "title_activity_main", ...) are defined per productFlavor.
+  return content
+    .replace(/\s*<string\s+name="app_name"[^>]*>[\s\S]*?<\/string>/g, '')
+    .replace(/\s*<string\s+name="title_activity_main"[^>]*>[\s\S]*?<\/string>/g, '');
+}
+
+export function patchAndroidManifest(content: string): string {
+  let updated = content;
+
+  // Never allow android:testOnly="true" (which strictly blocks installation on other Android devices)
+  updated = updated.replace(/\s+android:testOnly\s*=\s*"(?:true|false)"/g, '');
+  updated = updated.replace(
+    /<application\b/,
+    '<application\n        android:testOnly="false"',
+  );
+
+  // Ensure app label uses flavor-provided @string/app_name
+  if (/<application\b[^>]*android:label="[^"]*"/.test(updated)) {
+    updated = updated.replace(
+      /(<application\b[^>]*?)android:label="[^"]*"/,
+      '$1android:label="@string/app_name"',
+    );
+  }
+
+  // Ensure FileProvider authorities isolate User vs Dev APKs on the same device
+  updated = updated.replace(
+    /android:authorities="[^"]*\.fileprovider"/g,
+    'android:authorities="${applicationId}.fileprovider"',
+  );
+
+  // Ensure standard network permissions exist
+  if (!/android\.permission\.INTERNET/.test(updated)) {
+    updated = updated.replace(
+      /<\/manifest>/,
+      '    <uses-permission android:name="android.permission.INTERNET" />\n</manifest>',
+    );
+  }
+  if (!/android\.permission\.ACCESS_NETWORK_STATE/.test(updated)) {
+    updated = updated.replace(
+      /<\/manifest>/,
+      '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n</manifest>',
+    );
+  }
+
+  return updated;
+}
+
+export function resolveAdiRegistrationContent(
+  explicitContent?: string,
+  cwd: string = process.cwd(),
+): string | null {
+  if (explicitContent && explicitContent.trim()) {
+    return `${explicitContent.trim()}\n`;
+  }
+  const envContent = process.env['ADI_REGISTRATION_PROPERTIES'];
+  if (envContent && envContent.trim()) {
+    return `${envContent.trim()}\n`;
+  }
+  const candidatePaths = [
+    path.join(cwd, 'adi-registration.properties'),
+    path.join(cwd, 'android-signing', 'adi-registration.properties'),
+  ];
+  for (const candidate of candidatePaths) {
+    if (fs.existsSync(candidate)) {
+      const fileContent = fs.readFileSync(candidate, 'utf8').trim();
+      if (fileContent) {
+        return `${fileContent}\n`;
+      }
+    }
+  }
+  return null;
+}
+
+export function configureAndroidBuild(
+  options: ConfigureAndroidBuildOptions,
+): ConfigureAndroidBuildResult {
+  const versionCode =
+    Number.isFinite(options.versionCode) && (options.versionCode ?? 0) >= 1
+      ? Math.floor(options.versionCode!)
+      : 1;
+  const versionName = (options.versionName || `1.0.${versionCode}`).trim();
+
+  const rootBuildGradlePath = path.join(options.androidDir, 'build.gradle');
+  const appBuildGradlePath = path.join(options.androidDir, 'app', 'build.gradle');
+  const appBuildGradleKtsPath = path.join(options.androidDir, 'app', 'build.gradle.kts');
+  const mainDir = path.join(options.androidDir, 'app', 'src', 'main');
+  const manifestPath = path.join(mainDir, 'AndroidManifest.xml');
+  const stringsXmlPath = path.join(mainDir, 'res', 'values', 'strings.xml');
+  const javaPackageDir = path.join(mainDir, 'java', 'id', 'sch', 'guruadminpro', 'app');
+  const assetsDir = path.join(mainDir, 'assets');
+
+  let rootBuildGradleUpdated = false;
+  if (fs.existsSync(rootBuildGradlePath)) {
+    const rawRoot = fs.readFileSync(rootBuildGradlePath, 'utf8');
+    const nextRoot = patchRootBuildGradle(rawRoot);
+    if (nextRoot !== rawRoot) {
+      fs.writeFileSync(rootBuildGradlePath, nextRoot, 'utf8');
+      rootBuildGradleUpdated = true;
+    }
+  }
+
+  let appBuildGradleUpdated = false;
+  let appBuildGradleKtsWritten = false;
+  const appDir = path.join(options.androidDir, 'app');
+  if (fs.existsSync(appDir)) {
+    const ktsContent = generateAppBuildGradleKts(versionCode, versionName);
+    const prevKts = fs.existsSync(appBuildGradleKtsPath)
+      ? fs.readFileSync(appBuildGradleKtsPath, 'utf8')
+      : '';
+    if (ktsContent !== prevKts) {
+      fs.writeFileSync(appBuildGradleKtsPath, ktsContent, 'utf8');
+      appBuildGradleKtsWritten = true;
+    }
+    if (fs.existsSync(appBuildGradlePath)) {
+      fs.unlinkSync(appBuildGradlePath);
+      appBuildGradleUpdated = true;
+    }
+  }
+
+  let stringsXmlUpdated = false;
+  if (fs.existsSync(stringsXmlPath)) {
+    const rawStrings = fs.readFileSync(stringsXmlPath, 'utf8');
+    const nextStrings = patchStringsXmlForFlavors(rawStrings);
+    if (nextStrings !== rawStrings) {
+      fs.writeFileSync(stringsXmlPath, nextStrings, 'utf8');
+      stringsXmlUpdated = true;
+    }
+  }
+
+  let kotlinSourcesWritten = false;
+  if (fs.existsSync(mainDir)) {
+    fs.mkdirSync(javaPackageDir, { recursive: true });
+    const legacyMainJava = path.join(javaPackageDir, 'MainActivity.java');
+    if (fs.existsSync(legacyMainJava)) {
+      fs.unlinkSync(legacyMainJava);
+    }
+    const mainActivityKtPath = path.join(javaPackageDir, 'MainActivity.kt');
+    const flavorPluginKtPath = path.join(javaPackageDir, 'AppFlavorPlugin.kt');
+    fs.writeFileSync(mainActivityKtPath, generateMainActivityKt(), 'utf8');
+    fs.writeFileSync(flavorPluginKtPath, generateAppFlavorPluginKt(), 'utf8');
+    kotlinSourcesWritten = true;
+  }
+
+  let manifestUpdated = false;
+  if (fs.existsSync(manifestPath)) {
+    const raw = fs.readFileSync(manifestPath, 'utf8');
+    const next = patchAndroidManifest(raw);
+    if (next !== raw) {
+      fs.writeFileSync(manifestPath, next, 'utf8');
+      manifestUpdated = true;
+    }
+  }
+
+  let adiRegistrationWritten = false;
+  const adiContent = resolveAdiRegistrationContent(options.adiRegistrationProperties);
+  if (adiContent) {
+    fs.mkdirSync(assetsDir, { recursive: true });
+    fs.writeFileSync(path.join(assetsDir, 'adi-registration.properties'), adiContent, 'utf8');
+    adiRegistrationWritten = true;
+  }
+
+  return {
+    appBuildGradleUpdated,
+    appBuildGradleKtsWritten,
+    rootBuildGradleUpdated,
+    stringsXmlUpdated,
+    kotlinSourcesWritten,
+    manifestUpdated,
+    adiRegistrationWritten,
+    versionCode,
+    versionName,
+  };
+}
+
+function runCli() {
+  const androidDir = path.resolve(process.cwd(), process.argv[2] || 'android');
+  if (!fs.existsSync(androidDir)) {
+    console.log(
+      `Direktori Android belum tersedia (${androidDir}). Lewati konfigurasi APK.`,
+    );
+    return;
+  }
+
+  const runNumber = Number(process.env['GITHUB_RUN_NUMBER'] || '1');
+  const versionCode = Number.isFinite(runNumber) && runNumber >= 1 ? Math.floor(runNumber) : 1;
+  const versionName = `1.0.${versionCode}`;
+
+  const result = configureAndroidBuild({
+    androidDir,
+    versionCode,
+    versionName,
+  });
+
+  console.log(
+    `Konfigurasi Gradle Kotlin DSL & varian Android selesai (v${result.versionName} / code ${result.versionCode}, kts=${result.appBuildGradleKtsWritten}, kotlin=${result.kotlinSourcesWritten}, manifest=${result.manifestUpdated}, adi=${result.adiRegistrationWritten}).`,
+  );
+}
+
+const isMainModule =
+  typeof process.argv[1] === 'string' &&
+  path.resolve(process.argv[1]).endsWith('configure-android-build.ts');
+
+if (isMainModule) {
+  runCli();
+}

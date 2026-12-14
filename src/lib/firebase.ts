@@ -15,8 +15,10 @@ import {
   setDoc,
   serverTimestamp,
   enableIndexedDbPersistence,
+  type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { APP_VARIANT, recordDevDiagnostic } from '../config/appVariant';
 import type { AppDatabase } from '../types';
 
 export enum OperationType {
@@ -45,9 +47,35 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export interface DatabaseStatusInfo {
+  mode: 'production' | 'dev-firestore' | 'dev-sandbox';
+  label: string;
+  firestoreConnected: boolean | null;
+  productionDatabaseBlocked: boolean;
+  firestoreDatabaseId: string | null;
+  storageDbKey: string;
+  isolationWarning: string | null;
+}
+
 const app = initializeApp(firebaseConfig);
-const configuredFirestoreDbId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
-export const db = configuredFirestoreDbId ? getFirestore(app, configuredFirestoreDbId) : getFirestore(app);
+const prodFirestoreDbId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId || null;
+
+// Production Firestore is strictly attached ONLY in the locked 'user' flavor.
+// Developer flavor NEVER receives a handle to the production school Firestore database.
+const activeFirestoreDbId: string | null = APP_VARIANT.useProductionFirestore
+  ? prodFirestoreDbId
+  : APP_VARIANT.devFirestoreDatabaseId && APP_VARIANT.devFirestoreDatabaseId !== prodFirestoreDbId
+    ? APP_VARIANT.devFirestoreDatabaseId
+    : null;
+
+export const db: Firestore | null = APP_VARIANT.useProductionFirestore
+  ? activeFirestoreDbId
+    ? getFirestore(app, activeFirestoreDbId)
+    : getFirestore(app)
+  : activeFirestoreDbId
+    ? getFirestore(app, activeFirestoreDbId)
+    : null;
+
 export const auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
 
@@ -209,8 +237,8 @@ export function formatGoogleAuthErrorMessage(err: unknown): string {
   return raw || 'Gagal menghubungkan akun Google Drive & Spreadsheet.';
 }
 
-// Enable offline persistence when supported by browser
-if (typeof window !== 'undefined') {
+// Enable offline persistence when supported by browser and Firestore handle is active
+if (typeof window !== 'undefined' && db) {
   enableIndexedDbPersistence(db).catch(() => {
     // Multi-tab or unsupported browser mode falls back cleanly to memory + localStorage cache
   });
@@ -238,24 +266,76 @@ export function handleFirestoreError(
     operationType,
     path,
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  recordDevDiagnostic(
+    'error',
+    'Firestore',
+    `Operation ${operationType} failed on ${path || 'unknown'}: ${errInfo.error}`,
+  );
+  if (APP_VARIANT.enableDebugLogs) {
+    console.error('Firestore Error:', errInfo.error);
+  }
   throw new Error(JSON.stringify(errInfo));
 }
 
 export async function testConnection(): Promise<boolean> {
+  if (!db) {
+    recordDevDiagnostic(
+      'info',
+      'Database',
+      'Sandbox Pengujian Terisolasi aktif — koneksi ke Firestore produksi diblokir.',
+    );
+    return false;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    if (APP_VARIANT.enableDebugLogs && error instanceof Error) {
+      recordDevDiagnostic('warn', 'Firestore', error.message);
     }
     return false;
   }
 }
 
+export async function getDatabaseStatus(): Promise<DatabaseStatusInfo> {
+  if (!APP_VARIANT.useProductionFirestore && !db) {
+    return {
+      mode: 'dev-sandbox',
+      label: 'Sandbox Pengujian Lokal Terisolasi (Database Produksi Diblokir)',
+      firestoreConnected: false,
+      productionDatabaseBlocked: true,
+      firestoreDatabaseId: null,
+      storageDbKey: APP_VARIANT.storageDbKey,
+      isolationWarning: APP_VARIANT.isolationWarning,
+    };
+  }
+
+  const connected = await testConnection();
+  if (!APP_VARIANT.useProductionFirestore && db) {
+    return {
+      mode: 'dev-firestore',
+      label: 'Firestore Pengujian Terpisah',
+      firestoreConnected: connected,
+      productionDatabaseBlocked: true,
+      firestoreDatabaseId: activeFirestoreDbId,
+      storageDbKey: APP_VARIANT.storageDbKey,
+      isolationWarning: APP_VARIANT.isolationWarning,
+    };
+  }
+
+  return {
+    mode: 'production',
+    label: 'Firestore Produksi Sekolah',
+    firestoreConnected: connected,
+    productionDatabaseBlocked: false,
+    firestoreDatabaseId: activeFirestoreDbId,
+    storageDbKey: APP_VARIANT.storageDbKey,
+    isolationWarning: null,
+  };
+}
+
 // Run initial connection check on module boot
-if (typeof window !== 'undefined') {
+if (typeof window !== 'undefined' && db) {
   void testConnection();
 }
 
@@ -340,6 +420,24 @@ export function subscribeFirebaseAuth(callback: (user: FirebaseUser | null) => v
 }
 
 export async function syncSchoolSnapshotToFirestore(database: AppDatabase): Promise<{ synced: boolean; message: string }> {
+  if (!APP_VARIANT.useProductionFirestore && !db) {
+    recordDevDiagnostic(
+      'info',
+      'SyncGuard',
+      'Sinkronisasi cloud produksi dilewati karena aplikasi berjalan pada varian Developer (database terpisah).',
+    );
+    return {
+      synced: false,
+      message:
+        'Mode Developer aktif: perubahan hanya disimpan ke database pengujian terpisah (database produksi dilindungi).',
+    };
+  }
+  if (!db) {
+    return {
+      synced: false,
+      message: 'Database Firestore belum terhubung.',
+    };
+  }
   const user = auth.currentUser;
   if (!user) {
     return {

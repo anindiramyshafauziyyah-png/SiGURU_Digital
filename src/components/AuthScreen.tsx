@@ -4,6 +4,7 @@ import type { AppDatabase, AppThemeId, UserAccount } from '../types';
 import { DEFAULT_GURU_PERMISSIONS, findUserByIdentifier, generateSalt, hashPassword, verifyUserPassword } from '../utils/auth';
 import { generateInternalId } from '../utils/calculations';
 import { APP_THEMES } from '../utils/themes';
+import { APP_VARIANT } from '../config/appVariant';
 import { signInWithGoogleFirebase } from '../lib/firebase';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -237,7 +238,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           />
           <div>
             <span className="font-display font-bold text-lg text-slate-900 dark:text-white tracking-tight">
-              GURU ADMIN PRO
+              {APP_VARIANT.appName}
             </span>
           </div>
         </div>

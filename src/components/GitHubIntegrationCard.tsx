@@ -7,11 +7,13 @@ import {
   ExternalLink,
   FolderGit2,
   GitBranch,
+  KeyRound,
   LogOut,
   Play,
   Plus,
   RefreshCw,
   Rocket,
+  ShieldCheck,
   Smartphone,
   Upload,
 } from 'lucide-react';
@@ -51,6 +53,39 @@ interface WorkflowRun {
   artifacts?: WorkflowArtifact[];
 }
 
+interface LatestApkRelease {
+  tagName: string;
+  htmlUrl: string;
+  apkName: string;
+  apkUrl: string;
+  assetId: number;
+  sizeInBytes: number;
+  updatedAt: string;
+  sha256Fingerprint?: string | null;
+  signingMode?: string | null;
+  adiStatus?: string | null;
+}
+
+interface AndroidSigningStatus {
+  configured: boolean;
+  hasKeystore: boolean;
+  hasKeystorePassword: boolean;
+  hasKeyAlias: boolean;
+  hasKeyPassword: boolean;
+  hasAdiRegistration: boolean;
+  updatedAt: string | null;
+}
+
+interface GeneratedKeystorePreview {
+  packageId: string;
+  alias: string;
+  password: string;
+  keystoreBase64: string;
+  sha256Fingerprint: string | null;
+  sha1Fingerprint: string | null;
+  subject: string | null;
+}
+
 interface GitHubIntegrationCardProps {
   db: AppDatabase;
   onRestoreJson: (jsonText: string) => boolean;
@@ -80,7 +115,15 @@ export const GitHubIntegrationCard: React.FC<GitHubIntegrationCardProps> = ({
   const [newRepoPrivate, setNewRepoPrivate] = useState(true);
 
   const [busyAction, setBusyAction] = useState<
-    'backup' | 'restore' | 'create' | 'dispatch' | 'push' | null
+    | 'backup'
+    | 'restore'
+    | 'create'
+    | 'dispatch'
+    | 'push'
+    | 'keygen'
+    | 'keyupload'
+    | 'adi'
+    | null
   >(null);
   const [statusMsg, setStatusMsg] = useState<{
     tone: 'success' | 'error' | 'info';
@@ -90,15 +133,35 @@ export const GitHubIntegrationCard: React.FC<GitHubIntegrationCardProps> = ({
 
   const [workflowAvailable, setWorkflowAvailable] = useState(false);
   const [workflowRuns, setWorkflowRuns] = useState<WorkflowRun[]>([]);
+  const [latestRelease, setLatestRelease] = useState<LatestApkRelease | null>(null);
+  const [signingStatus, setSigningStatus] = useState<AndroidSigningStatus | null>(null);
+  const [signingPackageId, setSigningPackageId] = useState('id.sch.guruadminpro.app');
+  const [generatedKeystore, setGeneratedKeystore] =
+    useState<GeneratedKeystorePreview | null>(null);
+  const [showImportKeystore, setShowImportKeystore] = useState(false);
+  const [importKeystoreBase64, setImportKeystoreBase64] = useState('');
+  const [importKeystoreName, setImportKeystoreName] = useState('');
+  const [importKeystorePass, setImportKeystorePass] = useState('');
+  const [importKeyAlias, setImportKeyAlias] = useState('guruadminpro');
+  const [adiContent, setAdiContent] = useState('');
+  const [serverHomepageUrl, setServerHomepageUrl] = useState<string>('');
+  const [serverCallbackUrl, setServerCallbackUrl] = useState<string>('');
   const [copiedCallback, setCopiedCallback] = useState(false);
+  const [copiedHomepage, setCopiedHomepage] = useState(false);
+  const [copiedApkLink, setCopiedApkLink] = useState(false);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
 
   const popupRef = useRef<Window | null>(null);
   const pollTimerRef = useRef<number | null>(null);
 
-  const callbackUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}/auth/callback`
-      : '/auth/callback';
+  const browserOrigin =
+    typeof window !== 'undefined' &&
+    /^https?:\/\/[^/\s]+/i.test(window.location.origin) &&
+    window.location.origin !== 'null'
+      ? window.location.origin
+      : '';
+  const homepageUrl = serverHomepageUrl || browserOrigin || 'http://localhost:3000';
+  const callbackUrl = serverCallbackUrl || `${homepageUrl}/auth/callback`;
 
   const selectedRepo = repos.find((r) => r.fullName === selectedFullName) || null;
 
@@ -136,8 +199,16 @@ export const GitHubIntegrationCard: React.FC<GitHubIntegrationCardProps> = ({
       const data = (await resp.json()) as {
         connected: boolean;
         configured: boolean;
+        homepageUrl?: string;
+        callbackUrl?: string;
         user: GitHubUser | null;
       };
+      if (data.homepageUrl && /^https?:\/\//i.test(data.homepageUrl)) {
+        setServerHomepageUrl(data.homepageUrl);
+      }
+      if (data.callbackUrl && /^https?:\/\//i.test(data.callbackUrl)) {
+        setServerCallbackUrl(data.callbackUrl);
+      }
       setConfigured(data.configured);
       setConnected(data.connected);
       setGhUser(data.user);
@@ -167,6 +238,7 @@ export const GitHubIntegrationCard: React.FC<GitHubIntegrationCardProps> = ({
     if (!repo) {
       setWorkflowAvailable(false);
       setWorkflowRuns([]);
+      setLatestRelease(null);
       return;
     }
     try {
@@ -178,20 +250,46 @@ export const GitHubIntegrationCard: React.FC<GitHubIntegrationCardProps> = ({
       const data = (await resp.json()) as {
         available: boolean;
         runs: WorkflowRun[];
+        latestRelease?: LatestApkRelease | null;
       };
       setWorkflowAvailable(Boolean(data.available));
       setWorkflowRuns(data.runs || []);
+      setLatestRelease(data.latestRelease ?? null);
     } catch {
       setWorkflowAvailable(false);
       setWorkflowRuns([]);
+      setLatestRelease(null);
+    }
+  }, []);
+
+  const fetchSigningStatus = useCallback(async (repo: GitHubRepo | null) => {
+    if (!repo) {
+      setSigningStatus(null);
+      return;
+    }
+    try {
+      const resp = await fetch(
+        `/api/github/android-signing/status?owner=${encodeURIComponent(repo.owner)}&repo=${encodeURIComponent(repo.name)}`,
+        { credentials: 'include' },
+      );
+      if (!resp.ok) return;
+      const data = (await resp.json()) as {
+        packageId?: string;
+        status?: AndroidSigningStatus;
+      };
+      if (data.packageId) setSigningPackageId(data.packageId);
+      if (data.status) setSigningStatus(data.status);
+    } catch {
+      // Ignore transient network errors
     }
   }, []);
 
   useEffect(() => {
     if (connected && selectedRepo) {
       void fetchWorkflows(selectedRepo);
+      void fetchSigningStatus(selectedRepo);
     }
-  }, [connected, selectedRepo, fetchWorkflows]);
+  }, [connected, selectedRepo, fetchWorkflows, fetchSigningStatus]);
 
   useEffect(() => {
     if (!connected || !selectedRepo) return;
@@ -304,6 +402,9 @@ export const GitHubIntegrationCard: React.FC<GitHubIntegrationCardProps> = ({
       setRepos([]);
       setWorkflowAvailable(false);
       setWorkflowRuns([]);
+      setLatestRelease(null);
+      setSigningStatus(null);
+      setGeneratedKeystore(null);
       setStatusMsg({ tone: 'info', text: 'Koneksi GitHub diputuskan.' });
     } catch {
       setStatusMsg({ tone: 'error', text: 'Gagal memutuskan sesi GitHub.' });
@@ -500,9 +601,232 @@ export const GitHubIntegrationCard: React.FC<GitHubIntegrationCardProps> = ({
     }
   };
 
-  const hasApkArtifact = workflowRuns.some(
-    (r) => r.artifacts && r.artifacts.length > 0,
-  );
+  const copyValue = (key: string, value: string) => {
+    navigator.clipboard?.writeText(value);
+    setCopiedField(key);
+    setTimeout(() => setCopiedField(null), 2000);
+  };
+
+  const handleGeneratePermanentKeystore = async () => {
+    if (!selectedRepo) return;
+    setBusyAction('keygen');
+    setStatusMsg(null);
+    try {
+      const resp = await fetch('/api/github/android-signing/generate', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          owner: selectedRepo.owner,
+          repo: selectedRepo.name,
+          alias: 'guruadminpro',
+          schoolName: db.school.name || 'SMAN 1 CILAMAYA',
+        }),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        packageId?: string;
+        alias?: string;
+        password?: string;
+        keystoreBase64?: string;
+        sha256Fingerprint?: string;
+        sha1Fingerprint?: string;
+        subject?: string;
+        error?: string;
+      };
+      if (!resp.ok || !data.ok || !data.keystoreBase64) {
+        setStatusMsg({
+          tone: 'error',
+          text: data.error || 'Gagal membuat keystore permanen.',
+        });
+        return;
+      }
+      setGeneratedKeystore({
+        packageId: data.packageId || 'id.sch.guruadminpro.app',
+        alias: data.alias || 'guruadminpro',
+        password: data.password || '',
+        keystoreBase64: data.keystoreBase64,
+        sha256Fingerprint: data.sha256Fingerprint || null,
+        sha1Fingerprint: data.sha1Fingerprint || null,
+        subject: data.subject || null,
+      });
+      setStatusMsg({
+        tone: 'success',
+        text: 'Keystore permanen berhasil dibuat dan disimpan ke GitHub Actions Secrets. Unduh cadangan .keystore dan daftarkan SHA-256 di Android Developer Console.',
+      });
+      void fetchSigningStatus(selectedRepo);
+    } catch {
+      setStatusMsg({
+        tone: 'error',
+        text: 'Kesalahan jaringan saat membuat keystore permanen.',
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleKeystoreFilePick = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const buffer = await file.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 1) {
+      binary += String.fromCharCode(bytes[i]!);
+    }
+    setImportKeystoreBase64(btoa(binary));
+    setImportKeystoreName(file.name);
+  };
+
+  const handleUploadExistingKeystore = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedRepo || !importKeystoreBase64 || !importKeystorePass) return;
+    setBusyAction('keyupload');
+    setStatusMsg(null);
+    try {
+      const resp = await fetch('/api/github/android-signing/upload', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          owner: selectedRepo.owner,
+          repo: selectedRepo.name,
+          keystoreBase64: importKeystoreBase64,
+          keystorePassword: importKeystorePass,
+          keyAlias: importKeyAlias || 'guruadminpro',
+          keyPassword: importKeystorePass,
+        }),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        packageId?: string;
+        alias?: string;
+        sha256Fingerprint?: string | null;
+        sha1Fingerprint?: string | null;
+        subject?: string | null;
+        error?: string;
+      };
+      if (!resp.ok || !data.ok) {
+        setStatusMsg({
+          tone: 'error',
+          text: data.error || 'Gagal mengimpor keystore ke GitHub Secrets.',
+        });
+        return;
+      }
+      setGeneratedKeystore({
+        packageId: data.packageId || 'id.sch.guruadminpro.app',
+        alias: data.alias || importKeyAlias || 'guruadminpro',
+        password: importKeystorePass,
+        keystoreBase64: importKeystoreBase64,
+        sha256Fingerprint: data.sha256Fingerprint ?? null,
+        sha1Fingerprint: data.sha1Fingerprint ?? null,
+        subject: data.subject ?? null,
+      });
+      setImportKeystorePass('');
+      setShowImportKeystore(false);
+      setStatusMsg({
+        tone: 'success',
+        text: 'Keystore permanen berhasil diverifikasi dan disimpan ke GitHub Actions Secrets.',
+      });
+      void fetchSigningStatus(selectedRepo);
+    } catch {
+      setStatusMsg({
+        tone: 'error',
+        text: 'Kesalahan jaringan saat mengunggah keystore.',
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSaveAdiProperties = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedRepo || !adiContent.trim()) return;
+    setBusyAction('adi');
+    setStatusMsg(null);
+    try {
+      const resp = await fetch('/api/github/android-signing/adi', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          owner: selectedRepo.owner,
+          repo: selectedRepo.name,
+          content: adiContent.trim(),
+        }),
+      });
+      const data = (await resp.json()) as { ok?: boolean; error?: string };
+      if (!resp.ok || !data.ok) {
+        setStatusMsg({
+          tone: 'error',
+          text: data.error || 'Gagal menyimpan adi-registration.properties.',
+        });
+        return;
+      }
+      setStatusMsg({
+        tone: 'success',
+        text: 'Kode verifikasi kepemilikan (adi-registration.properties) tersimpan ke GitHub Secrets. Jalankan Build APK agar file terpasang di dalam installer.',
+      });
+      setAdiContent('');
+      void fetchSigningStatus(selectedRepo);
+    } catch {
+      setStatusMsg({
+        tone: 'error',
+        text: 'Kesalahan jaringan saat menyimpan adi-registration.properties.',
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDownloadKeystoreBackup = () => {
+    if (!generatedKeystore) return;
+    const raw = atob(generatedKeystore.keystoreBase64);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i += 1) {
+      bytes[i] = raw.charCodeAt(i);
+    }
+    const blob = new Blob([bytes], { type: 'application/x-pkcs12' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'guru-admin-pro-release.keystore';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadKeystoreNotes = () => {
+    if (!generatedKeystore) return;
+    const summary = [
+      'GURU ADMIN PRO — CADANGAN KEYSTORE PERMANEN ANDROID',
+      '======================================================',
+      `Package Name (App ID) : ${generatedKeystore.packageId}`,
+      `Key Alias             : ${generatedKeystore.alias}`,
+      `Keystore Password     : ${generatedKeystore.password}`,
+      `Key Password          : ${generatedKeystore.password}`,
+      `SHA-256 Fingerprint   : ${generatedKeystore.sha256Fingerprint || '-'}`,
+      `SHA-1 Fingerprint     : ${generatedKeystore.sha1Fingerprint || '-'}`,
+      `Subject               : ${generatedKeystore.subject || '-'}`,
+      '',
+      'PENTING:',
+      '- Simpan file guru-admin-pro-release.keystore dan catatan ini di tempat aman.',
+      '- Daftarkan Package Name & SHA-256 Fingerprint di atas pada Android Developer Console.',
+    ].join('\n');
+    const blob = new Blob([summary], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'guru-admin-pro-keystore-info.txt';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const hasApkArtifact =
+    Boolean(latestRelease) ||
+    workflowRuns.some((r) => r.artifacts && r.artifacts.length > 0);
 
   return (
     <section
@@ -588,8 +912,8 @@ export const GitHubIntegrationCard: React.FC<GitHubIntegrationCardProps> = ({
         </div>
       )}
 
-      {/* 3-Step GitHub -> Android APK Progress Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+      {/* 4-Step GitHub -> Permanent Keystore -> Android APK Progress Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
         <div
           className={`rounded-xl px-3.5 py-2.5 border flex items-center gap-2.5 ${
             connected
@@ -616,6 +940,30 @@ export const GitHubIntegrationCard: React.FC<GitHubIntegrationCardProps> = ({
 
         <div
           className={`rounded-xl px-3.5 py-2.5 border flex items-center gap-2.5 ${
+            signingStatus?.configured
+              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-200'
+              : 'bg-white/50 dark:bg-slate-900/40 border-slate-200/70 dark:border-slate-700/60 text-slate-700 dark:text-slate-300'
+          }`}
+        >
+          <span
+            className={`w-6 h-6 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 ${
+              signingStatus?.configured
+                ? 'bg-emerald-600 text-white'
+                : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+            }`}
+          >
+            {signingStatus?.configured ? <Check className="w-3.5 h-3.5" /> : '2'}
+          </span>
+          <div className="min-w-0">
+            <p className="font-bold truncate">Keystore Permanen</p>
+            <p className="text-[11px] opacity-80 truncate">
+              {signingStatus?.configured ? 'Secrets GitHub aktif' : 'Wajib untuk Android Console'}
+            </p>
+          </div>
+        </div>
+
+        <div
+          className={`rounded-xl px-3.5 py-2.5 border flex items-center gap-2.5 ${
             workflowAvailable
               ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-200'
               : 'bg-white/50 dark:bg-slate-900/40 border-slate-200/70 dark:border-slate-700/60 text-slate-700 dark:text-slate-300'
@@ -628,12 +976,12 @@ export const GitHubIntegrationCard: React.FC<GitHubIntegrationCardProps> = ({
                 : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
             }`}
           >
-            {workflowAvailable ? <Check className="w-3.5 h-3.5" /> : '2'}
+            {workflowAvailable ? <Check className="w-3.5 h-3.5" /> : '3'}
           </span>
           <div className="min-w-0">
             <p className="font-bold truncate">Kirim Kode &amp; Workflow</p>
             <p className="text-[11px] opacity-80 truncate">
-              {workflowAvailable ? 'Siap build APK' : 'Push sumber + workflow APK'}
+              {workflowAvailable ? 'Auto-build aktif' : 'Push sumber + workflow APK'}
             </p>
           </div>
         </div>
@@ -652,19 +1000,54 @@ export const GitHubIntegrationCard: React.FC<GitHubIntegrationCardProps> = ({
                 : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
             }`}
           >
-            {hasApkArtifact ? <Check className="w-3.5 h-3.5" /> : '3'}
+            {hasApkArtifact ? <Check className="w-3.5 h-3.5" /> : '4'}
           </span>
           <div className="min-w-0">
             <p className="font-bold truncate">Build &amp; Unduh .APK</p>
             <p className="text-[11px] opacity-80 truncate">
-              {hasApkArtifact ? 'Installer APK tersedia' : 'Jalankan build otomatis'}
+              {hasApkArtifact ? 'Installer APK tersedia' : 'Build otomatis di GitHub'}
             </p>
           </div>
         </div>
       </div>
 
+      {configured && !connected && (
+        <div className="rounded-xl bg-blue-500/10 border border-blue-500/25 p-3.5 space-y-2 text-xs">
+          <p className="font-semibold text-slate-800 dark:text-slate-100">
+            Pastikan <strong>Authorization callback URL</strong> di{' '}
+            <a
+              href="https://github.com/settings/developers"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline text-blue-700 dark:text-blue-300"
+            >
+              GitHub OAuth App
+            </a>{' '}
+            Anda persis sama dengan URL berikut (jika muncul pesan{' '}
+            <em>&ldquo;The redirect_uri is not associated with this application&rdquo;</em>):
+          </p>
+          <div className="flex items-center gap-2">
+            <code className="flex-1 px-3 py-2 rounded-lg bg-slate-900 text-slate-100 font-mono text-[11px] break-all select-all">
+              {callbackUrl}
+            </code>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(callbackUrl.trim());
+                setCopiedCallback(true);
+                setTimeout(() => setCopiedCallback(false), 2000);
+              }}
+              className="px-3 py-2 rounded-lg border border-slate-300/70 dark:border-slate-700 text-xs font-semibold flex items-center gap-1 shrink-0 cursor-pointer"
+            >
+              {copiedCallback ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedCallback ? 'Disalin' : 'Salin Callback'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {!configured && (
-        <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-4 space-y-2.5 text-xs">
+        <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-4 space-y-3 text-xs">
           <p className="font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
             <AlertTriangle className="w-4 h-4" />
             <span>Konfigurasi GitHub OAuth Diperlukan Sebelum Menyambungkan</span>
@@ -682,29 +1065,58 @@ export const GitHubIntegrationCard: React.FC<GitHubIntegrationCardProps> = ({
               </a>
               .
             </li>
-            <li>Isi Authorization callback URL dengan URL di bawah ini.</li>
+            <li>Isi <strong>Homepage URL</strong> dan <strong>Authorization callback URL</strong> persis dengan URL valid di bawah ini (pastikan diawali <code className="font-mono">https://</code> tanpa spasi).</li>
             <li>
               Simpan <code className="font-mono font-semibold">GITHUB_CLIENT_ID</code> dan{' '}
               <code className="font-mono font-semibold">GITHUB_CLIENT_SECRET</code> di{' '}
               <strong>Settings &gt; Secrets</strong>, lalu klik <strong>Hubungkan dengan GitHub</strong>.
             </li>
           </ol>
-          <div className="flex items-center gap-2">
-            <code className="flex-1 px-3 py-2 rounded-lg bg-slate-900 text-slate-100 font-mono text-[11px] break-all">
-              {callbackUrl}
-            </code>
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard?.writeText(callbackUrl);
-                setCopiedCallback(true);
-                setTimeout(() => setCopiedCallback(false), 2000);
-              }}
-              className="px-3 py-2 rounded-lg border border-slate-300/70 dark:border-slate-700 text-xs font-semibold flex items-center gap-1 shrink-0"
-            >
-              {copiedCallback ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedCallback ? 'Disalin' : 'Salin URL'}</span>
-            </button>
+          <div className="space-y-2">
+            <div>
+              <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Homepage URL:
+              </p>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 px-3 py-2 rounded-lg bg-slate-900 text-slate-100 font-mono text-[11px] break-all select-all">
+                  {homepageUrl}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(homepageUrl.trim());
+                    setCopiedHomepage(true);
+                    setTimeout(() => setCopiedHomepage(false), 2000);
+                  }}
+                  className="px-3 py-2 rounded-lg border border-slate-300/70 dark:border-slate-700 text-xs font-semibold flex items-center gap-1 shrink-0 cursor-pointer"
+                >
+                  {copiedHomepage ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedHomepage ? 'Disalin' : 'Salin Homepage'}</span>
+                </button>
+              </div>
+            </div>
+            <div>
+              <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Authorization callback URL:
+              </p>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 px-3 py-2 rounded-lg bg-slate-900 text-slate-100 font-mono text-[11px] break-all select-all">
+                  {callbackUrl}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(callbackUrl.trim());
+                    setCopiedCallback(true);
+                    setTimeout(() => setCopiedCallback(false), 2000);
+                  }}
+                  className="px-3 py-2 rounded-lg border border-slate-300/70 dark:border-slate-700 text-xs font-semibold flex items-center gap-1 shrink-0 cursor-pointer"
+                >
+                  {copiedCallback ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedCallback ? 'Disalin' : 'Salin Callback'}</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -853,6 +1265,89 @@ export const GitHubIntegrationCard: React.FC<GitHubIntegrationCardProps> = ({
               )}
             </div>
 
+            {selectedRepo && !signingStatus?.configured && (
+              <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 p-3 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Keystore Permanen Belum Aktif:</strong> Siapkan keystore permanen di panel di bawah sebelum menjalankan build agar APK ditandatangani dengan kunci konsisten untuk Android Developer Console.
+                </span>
+              </div>
+            )}
+
+            {latestRelease && selectedRepo && (
+              <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 p-3 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="font-bold text-emerald-800 dark:text-emerald-200">
+                      Installer .APK Siap Dipasang ({latestRelease.apkName})
+                    </p>
+                    <p className="text-[11px] text-emerald-700/90 dark:text-emerald-300/90">
+                      Ukuran {Math.max(1, Math.round(latestRelease.sizeInBytes / (1024 * 1024)))} MB · {latestRelease.signingMode || 'Signed Universal Release (Android 8.0+)'}
+                    </p>
+                  </div>
+                </div>
+                {latestRelease.sha256Fingerprint && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg bg-white/70 dark:bg-slate-900/60 px-2.5 py-1.5">
+                    <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      SHA-256:
+                    </span>
+                    <code className="font-mono text-[10px] text-slate-900 dark:text-slate-100 break-all flex-1">
+                      {latestRelease.sha256Fingerprint}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyValue('release-sha256', latestRelease.sha256Fingerprint!)
+                      }
+                      className="px-2 py-1 rounded border border-slate-300/70 dark:border-slate-700 text-[10px] font-semibold inline-flex items-center gap-1 shrink-0"
+                    >
+                      {copiedField === 'release-sha256' ? (
+                        <Check className="w-3 h-3 text-emerald-600" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
+                      )}
+                      <span>{copiedField === 'release-sha256' ? 'Disalin' : 'Salin'}</span>
+                    </button>
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <a
+                    href={`/api/github/release-apk?owner=${encodeURIComponent(selectedRepo.owner)}&repo=${encodeURIComponent(selectedRepo.name)}&assetId=${latestRelease.assetId}`}
+                    download={latestRelease.apkName}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Unduh Langsung .APK</span>
+                  </a>
+                  {!selectedRepo.isPrivate && isSafeGitHubUrl(latestRelease.apkUrl) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(latestRelease.apkUrl);
+                        setCopiedApkLink(true);
+                        setTimeout(() => setCopiedApkLink(false), 2000);
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-emerald-600/40 text-emerald-800 dark:text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {copiedApkLink ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      <span>{copiedApkLink ? 'Link .APK Disalin' : 'Salin Link .APK'}</span>
+                    </button>
+                  )}
+                  {isSafeGitHubUrl(latestRelease.htmlUrl) && (
+                    <a
+                      href={latestRelease.htmlUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 py-1.5 rounded-lg border border-slate-300/70 dark:border-slate-700 text-[11px] font-semibold inline-flex items-center gap-1"
+                    >
+                      <span>Halaman Release</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
+              </div>
+            )}
+
             {!workflowAvailable ? (
               <div className="rounded-lg bg-indigo-500/10 border border-indigo-500/20 p-3 space-y-1.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                 <p>
@@ -864,7 +1359,7 @@ export const GitHubIntegrationCard: React.FC<GitHubIntegrationCardProps> = ({
               </div>
             ) : workflowRuns.length === 0 ? (
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Workflow siap dijalankan. Klik <strong>Jalankan Build</strong> untuk membuat installer Android (.APK).
+                Workflow siap dijalankan otomatis setiap sinkronisasi kode atau saat klik <strong>Jalankan Build</strong>.
               </p>
             ) : (
               <div className="space-y-2 max-h-44 overflow-y-auto">
@@ -889,7 +1384,7 @@ export const GitHubIntegrationCard: React.FC<GitHubIntegrationCardProps> = ({
                           rel="noopener noreferrer"
                           className="text-blue-600 dark:text-blue-300 font-semibold flex items-center gap-1 shrink-0"
                         >
-                          <span>Detail &amp; Unduh</span>
+                          <span>Detail &amp; Artifact</span>
                           <ExternalLink className="w-3 h-3" />
                         </a>
                       )}
@@ -906,7 +1401,7 @@ export const GitHubIntegrationCard: React.FC<GitHubIntegrationCardProps> = ({
                           >
                             <Download className="w-3 h-3" />
                             <span>
-                              Unduh {art.name} ({Math.max(1, Math.round(art.sizeInBytes / (1024 * 1024)))} MB)
+                              Artifact {art.name} ({Math.max(1, Math.round(art.sizeInBytes / (1024 * 1024)))} MB)
                             </span>
                           </a>
                         ))}
@@ -916,7 +1411,275 @@ export const GitHubIntegrationCard: React.FC<GitHubIntegrationCardProps> = ({
                 ))}
               </div>
             )}
+
+            <div className="rounded-lg bg-slate-900/5 dark:bg-white/5 border border-slate-200/70 dark:border-slate-700/60 p-3 text-[11px] text-slate-600 dark:text-slate-300 space-y-1 leading-relaxed">
+              <p className="font-bold text-slate-800 dark:text-slate-100">
+                Alur Distribusi Android Developer Console:
+              </p>
+              <ol className="list-decimal pl-4 space-y-0.5">
+                <li>
+                  Siapkan <strong>Keystore Permanen</strong> di panel bawah agar sertifikat penandatangan selalu sama di setiap build.
+                </li>
+                <li>
+                  Daftarkan Package ID <code className="font-mono font-semibold">{signingPackageId}</code> dan <strong>SHA-256 Fingerprint</strong> ke <strong>Android Developer Console</strong> (pilih <em>Limited Distribution Account</em> untuk internal guru/admin sekolah).
+                </li>
+                <li>
+                  Jika Google meminta verifikasi kepemilikan kunci, tempelkan isi <code className="font-mono">adi-registration.properties</code> di bawah lalu jalankan build ulang.
+                </li>
+              </ol>
+            </div>
           </div>
+
+          {/* Permanent Keystore & Android Developer Console Verification Panel */}
+          {selectedRepo && (
+            <div className="p-4 rounded-xl bg-white/60 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-700/60 space-y-4 lg:col-span-2">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                  <h3 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                    <span>Keystore Permanen &amp; Registrasi Android Developer Console</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                    Tanda tangan digital permanen disimpan terenkripsi di GitHub Actions Secrets agar setiap build otomatis dipercaya perangkat Android guru dan admin sekolah.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <span
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold ${
+                      signingStatus?.configured
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                    }`}
+                  >
+                    {signingStatus?.configured
+                      ? 'Keystore Permanen Aktif'
+                      : 'Belum Dikonfigurasi'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void fetchSigningStatus(selectedRepo)}
+                    className="p-1.5 rounded-lg hover:bg-slate-200/60 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
+                    aria-label="Periksa ulang status keystore"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                <div className="rounded-xl bg-white/80 dark:bg-slate-950/50 border border-slate-200/70 dark:border-slate-800 p-3 space-y-2">
+                  <p className="font-bold text-slate-800 dark:text-slate-200">
+                    1. Identitas Paket &amp; Status GitHub Secrets
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Package ID:
+                    </span>
+                    <code className="font-mono text-[11px] font-semibold text-slate-900 dark:text-white flex-1 truncate">
+                      {signingPackageId}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => copyValue('pkg-id', signingPackageId)}
+                      className="px-2 py-1 rounded border border-slate-300/70 dark:border-slate-700 text-[10px] font-semibold inline-flex items-center gap-1"
+                    >
+                      {copiedField === 'pkg-id' ? (
+                        <Check className="w-3 h-3 text-emerald-600" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
+                      )}
+                      <span>{copiedField === 'pkg-id' ? 'Disalin' : 'Salin'}</span>
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono">
+                    <span className={signingStatus?.hasKeystore ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-500'}>
+                      {signingStatus?.hasKeystore ? '✓' : '○'} KEYSTORE_BASE64
+                    </span>
+                    <span className={signingStatus?.hasKeystorePassword ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-500'}>
+                      {signingStatus?.hasKeystorePassword ? '✓' : '○'} KEYSTORE_PASSWORD
+                    </span>
+                    <span className={signingStatus?.hasKeyAlias ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-500'}>
+                      {signingStatus?.hasKeyAlias ? '✓' : '○'} KEY_ALIAS
+                    </span>
+                    <span className={signingStatus?.hasKeyPassword ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-500'}>
+                      {signingStatus?.hasKeyPassword ? '✓' : '○'} KEY_PASSWORD
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={busyAction !== null}
+                      onClick={handleGeneratePermanentKeystore}
+                      className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      <span>
+                        {busyAction === 'keygen'
+                          ? 'Membuat & Menyimpan...'
+                          : signingStatus?.configured
+                            ? 'Buat Ulang Keystore Permanen'
+                            : 'Buat & Simpan Keystore Permanen'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowImportKeystore((v) => !v)}
+                      className="px-3 py-2 rounded-xl border border-slate-300/70 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-white dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Impor File .keystore</span>
+                    </button>
+                  </div>
+
+                  {showImportKeystore && (
+                    <form
+                      onSubmit={handleUploadExistingKeystore}
+                      className="mt-2 p-3 rounded-xl bg-slate-100/80 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2"
+                    >
+                      <label className="block text-[11px] font-semibold">
+                        Pilih file .keystore / .p12 / .jks:
+                        <input
+                          type="file"
+                          accept=".keystore,.p12,.jks"
+                          onChange={handleKeystoreFilePick}
+                          className="mt-1 block w-full text-[11px]"
+                        />
+                      </label>
+                      {importKeystoreName && (
+                        <p className="text-[11px] font-mono text-emerald-700 dark:text-emerald-300">
+                          File dipilih: {importKeystoreName}
+                        </p>
+                      )}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={importKeyAlias}
+                          onChange={(e) => setImportKeyAlias(e.target.value)}
+                          placeholder="Alias (cth: guruadminpro)"
+                          className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-950 border border-slate-300/70 dark:border-slate-700 text-xs font-mono"
+                        />
+                        <input
+                          type="password"
+                          value={importKeystorePass}
+                          onChange={(e) => setImportKeystorePass(e.target.value)}
+                          placeholder="Password keystore"
+                          className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-950 border border-slate-300/70 dark:border-slate-700 text-xs"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={
+                          busyAction === 'keyupload' ||
+                          !importKeystoreBase64 ||
+                          !importKeystorePass
+                        }
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold disabled:opacity-50"
+                      >
+                        {busyAction === 'keyupload'
+                          ? 'Memverifikasi...'
+                          : 'Verifikasi & Simpan ke GitHub'}
+                      </button>
+                    </form>
+                  )}
+                </div>
+
+                {/* Right sub-card: ADI Ownership Verification + Generated Keystore Download */}
+                <div className="rounded-xl bg-white/80 dark:bg-slate-950/50 border border-slate-200/70 dark:border-slate-800 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-bold text-slate-800 dark:text-slate-200">
+                      2. Verifikasi Kepemilikan Console (Opsional)
+                    </p>
+                    <span
+                      className={`text-[10px] font-mono font-semibold px-2 py-0.5 rounded ${
+                        signingStatus?.hasAdiRegistration
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {signingStatus?.hasAdiRegistration ? 'ADI Terpasang' : 'Belum Diisi'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                    Jika Android Developer Console meminta file <code className="font-mono">adi-registration.properties</code> untuk pembuktian kepemilikan kunci, tempel kodenya di bawah lalu jalankan Build APK.
+                  </p>
+                  <form onSubmit={handleSaveAdiProperties} className="space-y-2">
+                    <textarea
+                      rows={3}
+                      value={adiContent}
+                      onChange={(e) => setAdiContent(e.target.value)}
+                      placeholder="Tempel isi adi-registration.properties dari Android Developer Console..."
+                      className="w-full px-2.5 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-300/70 dark:border-slate-700 text-[11px] font-mono"
+                    />
+                    <button
+                      type="submit"
+                      disabled={busyAction === 'adi' || !adiContent.trim()}
+                      className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-white dark:text-slate-900 text-white text-xs font-semibold disabled:opacity-50"
+                    >
+                      {busyAction === 'adi'
+                        ? 'Menyimpan...'
+                        : 'Simpan adi-registration.properties'}
+                    </button>
+                  </form>
+                </div>
+              </div>
+
+              {generatedKeystore && (
+                <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 p-4 space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-bold text-emerald-900 dark:text-emerald-200">
+                      Keystore Permanen Siap — Segera Unduh Cadangan &amp; Daftarkan SHA-256 ke Android Developer Console
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={handleDownloadKeystoreBackup}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Unduh File .keystore</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDownloadKeystoreNotes}
+                        className="px-3 py-1.5 rounded-lg border border-emerald-600/40 text-emerald-900 dark:text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Unduh Catatan SHA-256 (.txt)</span>
+                      </button>
+                    </div>
+                  </div>
+                  {generatedKeystore.sha256Fingerprint && (
+                    <div className="flex flex-wrap items-center gap-2 rounded-lg bg-white/80 dark:bg-slate-900/70 px-3 py-2">
+                      <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        SHA-256 Fingerprint:
+                      </span>
+                      <code className="font-mono text-[11px] font-semibold text-slate-900 dark:text-white break-all flex-1">
+                        {generatedKeystore.sha256Fingerprint}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyValue('gen-sha256', generatedKeystore.sha256Fingerprint!)
+                        }
+                        className="px-2.5 py-1 rounded border border-slate-300/70 dark:border-slate-700 text-[11px] font-semibold inline-flex items-center gap-1"
+                      >
+                        {copiedField === 'gen-sha256' ? (
+                          <Check className="w-3 h-3 text-emerald-600" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
+                        <span>{copiedField === 'gen-sha256' ? 'Disalin' : 'Salin SHA-256'}</span>
+                      </button>
+                    </div>
+                  )}
+                  <p className="text-[11px] text-emerald-800 dark:text-emerald-300">
+                    Alias: <code className="font-mono font-semibold">{generatedKeystore.alias}</code> · Password telah tersimpan terenkripsi di GitHub Secrets dan disertakan dalam file catatan `.txt`.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </section>

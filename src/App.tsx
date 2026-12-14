@@ -20,6 +20,7 @@ import {
   Settings,
   Shield,
   Sun,
+  Terminal,
   UserCheck,
   Users,
   X,
@@ -29,6 +30,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { ClassRosterView } from './components/ClassRosterView';
 import { ClassesAndHomeroomView } from './components/ClassesAndHomeroomView';
 import { DashboardView } from './components/DashboardView';
+import { DeveloperToolsView } from './components/DeveloperToolsView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GradesView } from './components/GradesView';
 import { ImportExportView } from './components/ImportExportView';
@@ -42,6 +44,7 @@ import { SettingsView } from './components/SettingsView';
 import { StudentsView } from './components/StudentsView';
 import { TeachersView } from './components/TeachersView';
 import { UsersView } from './components/UsersView';
+import { APP_VARIANT } from './config/appVariant';
 import { useAppDatabase } from './hooks/useAppDatabase';
 import type { NavSection } from './types';
 import { APP_THEMES, getAppTheme } from './utils/themes';
@@ -111,6 +114,12 @@ function GuruAdminProApp() {
     return () => window.removeEventListener('app:download-feedback', handleDownloadFeedback);
   }, [notify]);
 
+  useEffect(() => {
+    if (APP_VARIANT.flavor === 'dev') {
+      document.title = `${APP_VARIANT.appName} — Varian Pengembang`;
+    }
+  }, []);
+
   if (!currentUser) {
     return (
       <AuthScreen
@@ -178,6 +187,9 @@ function GuruAdminProApp() {
     { id: 'lesson-docs', label: 'Perangkat Ajar', icon: <BookOpen className="w-4 h-4" />, visible: isAdmin || currentUser.permissions.canManageDocs },
     { id: 'reports', label: 'Pusat Laporan', icon: <FileText className="w-4 h-4" />, visible: isAdmin || currentUser.permissions.canViewReports },
     { id: 'settings', label: 'Pengaturan', icon: <Settings className="w-4 h-4" />, visible: true },
+    ...(APP_VARIANT.enableDeveloperTools
+      ? [{ id: 'developer-tools' as NavSection, label: 'Developer Tools', icon: <Terminal className="w-4 h-4" />, visible: true }]
+      : []),
   ];
 
   const visibleNavItems = navItems.filter((item) => item.visible);
@@ -223,7 +235,7 @@ function GuruAdminProApp() {
           )}
           <div className="min-w-0">
             <p className="font-display font-bold text-sm text-slate-900 dark:text-white truncate">
-              GURU ADMIN PRO
+              {APP_VARIANT.appName}
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
               {db.school.name}
@@ -1049,6 +1061,13 @@ function GuruAdminProApp() {
                 );
                 notify('Profil akun disimpan.');
               }}
+            />
+          )}
+
+          {APP_VARIANT.enableDeveloperTools && activeNav === 'developer-tools' && (
+            <DeveloperToolsView
+              onResetSandboxDb={resetToSeed}
+              notify={notify}
             />
           )}
         </main>
