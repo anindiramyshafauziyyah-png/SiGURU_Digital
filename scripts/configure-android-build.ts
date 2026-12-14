@@ -27,14 +27,52 @@ const KOTLIN_PLUGIN_VERSION = '2.0.21';
 const APP_NAMESPACE = 'id.sch.guruadminpro.app';
 const DEV_APPLICATION_ID = 'id.sch.guruadminpro.dev';
 
+export interface AppBuildGradleKtsOptions {
+  builtInKotlin?: boolean;
+}
+
+export function detectBuiltInKotlin(
+  rootBuildGradleContent: string,
+  gradleWrapperPropertiesContent = '',
+): boolean {
+  const agpMatch = rootBuildGradleContent.match(
+    /com\.android\.tools\.build:gradle:(\d+)\./,
+  );
+  if (agpMatch && agpMatch[1]) {
+    return Number(agpMatch[1]) >= 9;
+  }
+
+  const gradleMatch = gradleWrapperPropertiesContent.match(/gradle-(\d+)\./);
+  if (gradleMatch && gradleMatch[1]) {
+    return Number(gradleMatch[1]) >= 9;
+  }
+
+  // Capacitor 9+ (@capacitor/android ^9.2.0) ships AGP 9 + Gradle 9 with built-in Kotlin enabled by default.
+  return true;
+}
+
 export function generateAppBuildGradleKts(
   versionCode: number,
   versionName: string,
+  options: AppBuildGradleKtsOptions = {},
 ): string {
-  return `plugins {
+  const builtInKotlin = options.builtInKotlin ?? true;
+  const pluginsBlock = builtInKotlin
+    ? `plugins {
+    id("com.android.application")
+}`
+    : `plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
-}
+}`;
+  const kotlinOptionsBlock = builtInKotlin
+    ? ''
+    : `
+    kotlinOptions {
+        jvmTarget = "21"
+    }`;
+
+  return `${pluginsBlock}
 
 fun extraInt(name: String, default: Int): Int =
     (rootProject.extensions.extraProperties.takeIf { it.has(name) }?.get(name) as? Number)?.toInt() ?: default
@@ -53,7 +91,7 @@ android {
         versionCode = ${versionCode}
         versionName = "${versionName}"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        aaptOptions {
+        androidResources {
             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
             ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
         }
@@ -126,11 +164,7 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
-    }
-
-    kotlinOptions {
-        jvmTarget = "21"
-    }
+    }${kotlinOptionsBlock}
 }
 
 repositories {
@@ -234,7 +268,18 @@ export function patchAppBuildGradle(
   return updated;
 }
 
-export function patchRootBuildGradle(content: string): string {
+export function patchRootBuildGradle(
+  content: string,
+  options: { builtInKotlin?: boolean } = {},
+): string {
+  const builtInKotlin = options.builtInKotlin ?? detectBuiltInKotlin(content);
+  if (builtInKotlin) {
+    // AGP 9+ provides built-in Kotlin; strip any stale kotlin-gradle-plugin classpath to avoid extension conflicts.
+    return content
+      .replace(/^\s*classpath\s+["']org\.jetbrains\.kotlin:kotlin-gradle-plugin:[^"']+["']\s*\r?\n/gm, '')
+      .replace(/^\s*id\s+["']org\.jetbrains\.kotlin\.android["'][^\r\n]*\r?\n/gm, '');
+  }
+
   if (/kotlin-gradle-plugin|org\.jetbrains\.kotlin\.android/.test(content)) {
     return content;
   }
@@ -341,6 +386,12 @@ export function configureAndroidBuild(
   const versionName = (options.versionName || `1.0.${versionCode}`).trim();
 
   const rootBuildGradlePath = path.join(options.androidDir, 'build.gradle');
+  const gradleWrapperPath = path.join(
+    options.androidDir,
+    'gradle',
+    'wrapper',
+    'gradle-wrapper.properties',
+  );
   const appBuildGradlePath = path.join(options.androidDir, 'app', 'build.gradle');
   const appBuildGradleKtsPath = path.join(options.androidDir, 'app', 'build.gradle.kts');
   const mainDir = path.join(options.androidDir, 'app', 'src', 'main');
@@ -349,10 +400,17 @@ export function configureAndroidBuild(
   const javaPackageDir = path.join(mainDir, 'java', 'id', 'sch', 'guruadminpro', 'app');
   const assetsDir = path.join(mainDir, 'assets');
 
+  const rawRoot = fs.existsSync(rootBuildGradlePath)
+    ? fs.readFileSync(rootBuildGradlePath, 'utf8')
+    : '';
+  const rawWrapper = fs.existsSync(gradleWrapperPath)
+    ? fs.readFileSync(gradleWrapperPath, 'utf8')
+    : '';
+  const builtInKotlin = detectBuiltInKotlin(rawRoot, rawWrapper);
+
   let rootBuildGradleUpdated = false;
-  if (fs.existsSync(rootBuildGradlePath)) {
-    const rawRoot = fs.readFileSync(rootBuildGradlePath, 'utf8');
-    const nextRoot = patchRootBuildGradle(rawRoot);
+  if (rawRoot) {
+    const nextRoot = patchRootBuildGradle(rawRoot, { builtInKotlin });
     if (nextRoot !== rawRoot) {
       fs.writeFileSync(rootBuildGradlePath, nextRoot, 'utf8');
       rootBuildGradleUpdated = true;
@@ -363,7 +421,9 @@ export function configureAndroidBuild(
   let appBuildGradleKtsWritten = false;
   const appDir = path.join(options.androidDir, 'app');
   if (fs.existsSync(appDir)) {
-    const ktsContent = generateAppBuildGradleKts(versionCode, versionName);
+    const ktsContent = generateAppBuildGradleKts(versionCode, versionName, {
+      builtInKotlin,
+    });
     const prevKts = fs.existsSync(appBuildGradleKtsPath)
       ? fs.readFileSync(appBuildGradleKtsPath, 'utf8')
       : '';

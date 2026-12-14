@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   configureAndroidBuild,
+  detectBuiltInKotlin,
   generateAppBuildGradleKts,
   patchAndroidManifest,
   patchAppBuildGradle,
@@ -36,24 +37,45 @@ test('patchAppBuildGradle sets versionCode/versionName and disables minifyEnable
   assert.match(patched, /shrinkResources false/);
 });
 
-test('generateAppBuildGradleKts configures user and dev productFlavors cleanly', () => {
-  const kts = generateAppBuildGradleKts(12, '1.0.12');
-  assert.match(kts, /id\("org\.jetbrains\.kotlin\.android"\)/);
-  assert.match(kts, /flavorDimensions \+= "environment"/);
-  assert.match(kts, /create\("user"\)/);
-  assert.match(kts, /applicationId = "id\.sch\.guruadminpro\.app"/);
-  assert.match(kts, /resValue\("string", "app_name", "GURU ADMIN PRO"\)/);
-  assert.match(kts, /buildConfigField\("boolean", "IS_DEVELOPER_MODE", "false"\)/);
-  assert.match(kts, /create\("dev"\)/);
-  assert.match(kts, /applicationId = "id\.sch\.guruadminpro\.dev"/);
-  assert.match(kts, /resValue\("string", "app_name", "GURU ADMIN PRO DEV"\)/);
-  assert.match(kts, /buildConfigField\("boolean", "IS_DEVELOPER_MODE", "true"\)/);
-  assert.match(kts, /versionCode = 12/);
-  assert.match(kts, /versionName = "1\.0\.12"/);
+test('detectBuiltInKotlin distinguishes AGP 9+ from AGP 8', () => {
+  assert.equal(
+    detectBuiltInKotlin(`classpath 'com.android.tools.build:gradle:9.0.1'`),
+    true,
+  );
+  assert.equal(
+    detectBuiltInKotlin(`classpath 'com.android.tools.build:gradle:8.7.2'`),
+    false,
+  );
+  assert.equal(
+    detectBuiltInKotlin('', 'distributionUrl=https\\://services.gradle.org/distributions/gradle-9.8.2-all.zip'),
+    true,
+  );
 });
 
-test('patchRootBuildGradle adds kotlin-gradle-plugin dependency once', () => {
-  const sampleRoot = `buildscript {
+test('generateAppBuildGradleKts configures user and dev productFlavors cleanly for AGP 9 built-in Kotlin and AGP 8', () => {
+  const ktsAgp9 = generateAppBuildGradleKts(12, '1.0.12', { builtInKotlin: true });
+  assert.match(ktsAgp9, /id\("com\.android\.application"\)/);
+  assert.doesNotMatch(ktsAgp9, /org\.jetbrains\.kotlin\.android/);
+  assert.doesNotMatch(ktsAgp9, /kotlinOptions/);
+  assert.match(ktsAgp9, /flavorDimensions \+= "environment"/);
+  assert.match(ktsAgp9, /create\("user"\)/);
+  assert.match(ktsAgp9, /applicationId = "id\.sch\.guruadminpro\.app"/);
+  assert.match(ktsAgp9, /resValue\("string", "app_name", "GURU ADMIN PRO"\)/);
+  assert.match(ktsAgp9, /buildConfigField\("boolean", "IS_DEVELOPER_MODE", "false"\)/);
+  assert.match(ktsAgp9, /create\("dev"\)/);
+  assert.match(ktsAgp9, /applicationId = "id\.sch\.guruadminpro\.dev"/);
+  assert.match(ktsAgp9, /resValue\("string", "app_name", "GURU ADMIN PRO DEV"\)/);
+  assert.match(ktsAgp9, /buildConfigField\("boolean", "IS_DEVELOPER_MODE", "true"\)/);
+  assert.match(ktsAgp9, /versionCode = 12/);
+  assert.match(ktsAgp9, /versionName = "1\.0\.12"/);
+
+  const ktsAgp8 = generateAppBuildGradleKts(12, '1.0.12', { builtInKotlin: false });
+  assert.match(ktsAgp8, /id\("org\.jetbrains\.kotlin\.android"\)/);
+  assert.match(ktsAgp8, /kotlinOptions/);
+});
+
+test('patchRootBuildGradle adds kotlin-gradle-plugin for AGP 8 and omits/strips it for AGP 9+', () => {
+  const sampleAgp8 = `buildscript {
     repositories {
         google()
         mavenCentral()
@@ -62,9 +84,18 @@ test('patchRootBuildGradle adds kotlin-gradle-plugin dependency once', () => {
         classpath 'com.android.tools.build:gradle:8.7.2'
     }
 }`;
-  const patched = patchRootBuildGradle(sampleRoot);
-  assert.match(patched, /org\.jetbrains\.kotlin:kotlin-gradle-plugin:/);
-  assert.equal(patchRootBuildGradle(patched), patched);
+  const patched8 = patchRootBuildGradle(sampleAgp8);
+  assert.match(patched8, /org\.jetbrains\.kotlin:kotlin-gradle-plugin:/);
+  assert.equal(patchRootBuildGradle(patched8), patched8);
+
+  const sampleAgp9 = `buildscript {
+    dependencies {
+        classpath 'com.android.tools.build:gradle:9.0.0'
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:2.0.21"
+    }
+}`;
+  const patched9 = patchRootBuildGradle(sampleAgp9);
+  assert.doesNotMatch(patched9, /kotlin-gradle-plugin/);
 });
 
 test('patchStringsXmlForFlavors strips app_name and title_activity_main to avoid resValue conflicts', () => {
@@ -103,7 +134,7 @@ test('patchAndroidManifest enforces android:testOnly="false", flavor label, file
   assert.match(patched, /android\.permission\.ACCESS_NETWORK_STATE/);
 });
 
-test('configureAndroidBuild writes app/build.gradle.kts, Kotlin MainActivity + AppFlavorPlugin, and strips MainActivity.java', () => {
+test('configureAndroidBuild writes AGP 9 compatible app/build.gradle.kts, Kotlin MainActivity + AppFlavorPlugin, and strips MainActivity.java', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'android-cfg-'));
   try {
     const appDir = path.join(tmpDir, 'app');
@@ -115,7 +146,7 @@ test('configureAndroidBuild writes app/build.gradle.kts, Kotlin MainActivity + A
 
     fs.writeFileSync(
       path.join(tmpDir, 'build.gradle'),
-      `buildscript {\n  dependencies {\n    classpath 'com.android.tools.build:gradle:8.7.2'\n  }\n}\n`,
+      `buildscript {\n  dependencies {\n    classpath 'com.android.tools.build:gradle:9.0.1'\n  }\n}\n`,
     );
     fs.writeFileSync(
       path.join(appDir, 'build.gradle'),
@@ -141,7 +172,7 @@ test('configureAndroidBuild writes app/build.gradle.kts, Kotlin MainActivity + A
       adiRegistrationProperties: 'token=TEST-ADI-VERIFY-123',
     });
 
-    assert.equal(res.rootBuildGradleUpdated, true);
+    assert.equal(res.rootBuildGradleUpdated, false);
     assert.equal(res.appBuildGradleUpdated, true);
     assert.equal(res.appBuildGradleKtsWritten, true);
     assert.equal(res.stringsXmlUpdated, true);
@@ -156,6 +187,9 @@ test('configureAndroidBuild writes app/build.gradle.kts, Kotlin MainActivity + A
     assert.equal(fs.existsSync(path.join(javaDir, 'MainActivity.java')), false);
     assert.equal(fs.existsSync(path.join(javaDir, 'MainActivity.kt')), true);
     assert.equal(fs.existsSync(path.join(javaDir, 'AppFlavorPlugin.kt')), true);
+
+    const appKts = fs.readFileSync(path.join(appDir, 'build.gradle.kts'), 'utf8');
+    assert.doesNotMatch(appKts, /org\.jetbrains\.kotlin\.android/);
 
     const mainKt = fs.readFileSync(path.join(javaDir, 'MainActivity.kt'), 'utf8');
     assert.match(mainKt, /WebView\.setWebContentsDebuggingEnabled\(BuildConfig\.IS_DEVELOPER_MODE\)/);
