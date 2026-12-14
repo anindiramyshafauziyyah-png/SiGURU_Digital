@@ -410,7 +410,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
     { label: 'Wali Kelas', count: db.waliKelasHistory.length, detail: 'Aktif & Riwayat' },
     { label: 'Data Siswa', count: db.students.length, detail: 'Induk & Rombel' },
     { label: 'Absensi Siswa', count: db.attendance.length, detail: 'Kehadiran H/S/I/A/T' },
-    { label: 'Nilai Siswa', count: db.grades.length, detail: 'NH1-4, PTS, PAS' },
+    { label: 'Nilai Siswa', count: db.grades.length, detail: 'NH1-3, PTS, PAS' },
     { label: 'Perangkat Ajar', count: db.lessonDocuments.length, detail: 'Modul, Prota, RPP' },
     { label: 'Pengguna Sistem', count: db.users.length, detail: 'Admin & Guru' },
   ];

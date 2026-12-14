@@ -47,12 +47,15 @@ import type { NavSection } from './types';
 import { APP_THEMES, getAppTheme } from './utils/themes';
 import {
   assignHomeroomTeacher,
+  deleteAttendanceByClassAndDate,
+  deleteAttendanceRecords,
   extractUniqueTeacherSubjects,
   hasAnyGradeScore,
   mergeMissingTeacherSubjects,
   pruneUserAllowedSubjects,
   recalculateAllGrades,
   syncSubjectsWithTeachers,
+  updateAttendanceRecord,
   upsertAttendanceBatch,
 } from './utils/calculations';
 import { NAV_LABELS, peekBackTarget, popNavHistory, pushNavHistory } from './utils/navigation';
@@ -741,6 +744,36 @@ function GuruAdminProApp() {
                   { module: 'Absensi Siswa', action: `Menyimpan absensi ${items.length} siswa (${items[0]?.date ?? ''})` }
                 );
                 notify(`Absensi ${items.length} siswa berhasil disimpan.`);
+              }}
+              onUpdateRecord={(params) => {
+                updateDb(
+                  (prev) => ({
+                    ...prev,
+                    attendance: updateAttendanceRecord(prev.attendance, params),
+                  }),
+                  { module: 'Absensi Siswa', action: `Mengedit absensi tanggal ${params.date} (${params.status})` }
+                );
+                notify('Perubahan absensi siswa berhasil disimpan.');
+              }}
+              onDeleteRecords={(ids) => {
+                updateDb(
+                  (prev) => ({
+                    ...prev,
+                    attendance: deleteAttendanceRecords(prev.attendance, ids),
+                  }),
+                  { module: 'Absensi Siswa', action: `Menghapus ${ids.length} catatan absensi` }
+                );
+                notify(`${ids.length} catatan absensi berhasil dihapus.`, 'info');
+              }}
+              onDeleteByDate={(classId, date) => {
+                updateDb(
+                  (prev) => ({
+                    ...prev,
+                    attendance: deleteAttendanceByClassAndDate(prev.attendance, classId, date),
+                  }),
+                  { module: 'Absensi Siswa', action: `Menghapus seluruh absensi kelas tanggal ${date}` }
+                );
+                notify(`Seluruh absensi tanggal ${date} berhasil dihapus.`, 'info');
               }}
             />
           )}

@@ -14,16 +14,33 @@ async function convertIcons() {
   }
 
   const targets = [
-    { path: path.resolve(__dirname, '../public/pwa-512x512.png'), size: 512 },
-    { path: path.resolve(__dirname, '../public/pwa-192x192.png'), size: 192 },
-    { path: path.resolve(__dirname, '../public/pwa-maskable-512x512.png'), size: 512 },
-    { path: path.resolve(__dirname, '../public/apple-touch-icon.png'), size: 180 },
-    { path: path.resolve(__dirname, '../public/favicon.ico'), size: 64 },
+    { path: path.resolve(__dirname, '../public/pwa-512x512.png'), size: 512, scale: 0.88 },
+    { path: path.resolve(__dirname, '../public/pwa-192x192.png'), size: 192, scale: 0.88 },
+    { path: path.resolve(__dirname, '../public/pwa-maskable-512x512.png'), size: 512, scale: 0.76 },
+    { path: path.resolve(__dirname, '../public/apple-touch-icon.png'), size: 180, scale: 0.88 },
+    { path: path.resolve(__dirname, '../public/favicon.ico'), size: 64, scale: 0.92 },
+    { path: path.resolve(__dirname, '../favicon.ico'), size: 64, scale: 0.92 },
   ];
 
   for (const t of targets) {
-    await sharp(sourcePath)
-      .resize(t.size, t.size, { fit: 'contain', background: { r: 255, g: 255, b: 255, alpha: 0 } })
+    const innerSize = Math.round(t.size * t.scale);
+    const logoBuffer = await sharp(sourcePath)
+      .resize(innerSize, innerSize, {
+        fit: 'contain',
+        background: { r: 255, g: 255, b: 255, alpha: 1 },
+      })
+      .png()
+      .toBuffer();
+
+    await sharp({
+      create: {
+        width: t.size,
+        height: t.size,
+        channels: 4,
+        background: { r: 255, g: 255, b: 255, alpha: 1 },
+      },
+    })
+      .composite([{ input: logoBuffer, gravity: 'center' }])
       .png()
       .toFile(t.path);
     console.log(`Generated valid PNG icon: ${t.path} (${t.size}x${t.size})`);

@@ -18,6 +18,7 @@ npm run build
 npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
 npx cap add android
 npx cap sync android
+npm run icons:android
 cd android && ./gradlew assembleDebug
 ```
 File APK tersedia di `android/app/build/outputs/apk/debug/app-debug.apk`.

@@ -290,7 +290,7 @@ export function buildMasterSheetValues(
   ];
 
   const gradesValues: (string | number | boolean)[][] = [
-    ['ID Nilai', 'ID Siswa', 'Nama Siswa', 'Kelas', 'Mata Pelajaran', 'Tahun Pelajaran', 'Semester', 'NH1', 'NH2', 'NH3', 'NH4', 'PTS', 'PAS', 'Nilai Akhir', 'Predikat', 'Tuntas', 'Diperbarui'],
+    ['ID Nilai', 'ID Siswa', 'Nama Siswa', 'Kelas', 'Mata Pelajaran', 'Tahun Pelajaran', 'Semester', 'NH1', 'NH2', 'NH3', 'PTS', 'PAS', 'Nilai Akhir', 'Predikat', 'Tuntas', 'Diperbarui'],
     ...db.grades.map((g) => [
       g.id,
       g.studentId,
@@ -302,7 +302,6 @@ export function buildMasterSheetValues(
       g.nh1 ?? '',
       g.nh2 ?? '',
       g.nh3 ?? '',
-      g.nh4 ?? '',
       g.pts ?? '',
       g.pas ?? '',
       g.finalScore,

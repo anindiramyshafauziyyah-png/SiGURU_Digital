@@ -67,7 +67,7 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
       { Tingkat: 'X', 'Nama Kelas': 'Kelas X. 1', Jurusan: 'Kurikulum Merdeka', 'Tahun Pelajaran': db.school.activeYear, Kapasitas: 36 },
     ],
     grades: [
-      { 'Nama Siswa': db.students[0]?.fullName ?? 'Adinda Putri Maharani', Kelas: db.classes[0]?.name ?? 'X Merdeka 1', 'Mata Pelajaran': db.school.subjects[0] ?? 'Matematika', NH1: 85, NH2: 88, NH3: 84, NH4: 90, PTS: 86, PAS: 89 },
+      { 'Nama Siswa': db.students[0]?.fullName ?? 'Adinda Putri Maharani', Kelas: db.classes[0]?.name ?? 'X Merdeka 1', 'Mata Pelajaran': db.school.subjects[0] ?? 'Matematika', NH1: 85, NH2: 88, NH3: 84, PTS: 86, PAS: 89 },
     ],
     attendance: [
       { 'Nama Siswa': db.students[0]?.fullName ?? 'Adinda Putri Maharani', Kelas: db.classes[0]?.name ?? 'X Merdeka 1', Tanggal: new Date().toISOString().slice(0, 10), Status: 'H', Keterangan: '' },
@@ -120,7 +120,6 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
           NH1: g.nh1 ?? '',
           NH2: g.nh2 ?? '',
           NH3: g.nh3 ?? '',
-          NH4: g.nh4 ?? '',
           PTS: g.pts ?? '',
           PAS: g.pas ?? '',
           'Nilai Akhir': g.finalScore,
@@ -282,10 +281,9 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
         const nh1 = parseScore('NH1');
         const nh2 = parseScore('NH2');
         const nh3 = parseScore('NH3');
-        const nh4 = parseScore('NH4');
         const pts = parseScore('PTS');
         const pas = parseScore('PAS');
-        const calc = computeFinalScoreAndPredicate({ nh1, nh2, nh3, nh4, pts, pas }, db.school.gradingFormula);
+        const calc = computeFinalScoreAndPredicate({ nh1, nh2, nh3, pts, pas }, db.school.gradingFormula);
         ready.push({
           id: `${st.id}_${subj}_${db.school.activeYear}_${db.school.activeSemester}`,
           studentId: st.id,
@@ -294,7 +292,7 @@ export const ImportExportView: React.FC<ImportExportViewProps> = ({
           teacherId: '',
           academicYear: db.school.activeYear,
           semester: db.school.activeSemester,
-          nh1, nh2, nh3, nh4, pts, pas,
+          nh1, nh2, nh3, pts, pas,
           finalScore: calc.finalScore,
           predicate: calc.predicate,
           passed: calc.passed,

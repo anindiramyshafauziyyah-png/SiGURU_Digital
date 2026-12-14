@@ -2,16 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   assignHomeroomTeacher,
+  buildOverallGradeReportRows,
   buildStudentExportRow,
   buildStudentTemplateRow,
   computeAttendanceChartByPeriod,
   computeAttendanceStats,
+  computeDailyAverage,
   computeDashboardAnalytics,
   computeDashboardSummary,
   computeFinalScoreAndPredicate,
   computeGradeStats,
   computeGradesAnalytics,
   computeStudentsPerClassChart,
+  deleteAttendanceByClassAndDate,
+  deleteAttendanceRecords,
   detectEditConflict,
   formatClassToastLabel,
   formatCombinedNisNisn,
@@ -19,6 +23,7 @@ import {
   mergeMissingTeacherSubjects,
   parseCombinedNisNisn,
   syncSubjectsWithTeachers,
+  updateAttendanceRecord,
   upsertAttendanceBatch,
   validateClassPayload,
   validateGradingFormula,
@@ -835,4 +840,226 @@ test('computeDashboardAnalytics filters KPI, donuts, and daily/monthly attendanc
   assert.equal(filteredGanjilC1.monthlyAttendance.length, 1);
 });
 
+test('attendance edit and delete helpers update records cleanly without duplicates', () => {
+  const initial = upsertAttendanceBatch([], [
+    {
+      studentId: 'SIS-1',
+      classId: 'CLS-1',
+      date: '2026-12-10',
+      status: 'H',
+      note: '',
+      recordedBy: 'Admin',
+      academicYear: '2026/2027',
+      semester: 'Ganjil',
+    },
+    {
+      studentId: 'SIS-2',
+      classId: 'CLS-1',
+      date: '2026-12-10',
+      status: 'A',
+      note: 'Tanpa keterangan',
+      recordedBy: 'Admin',
+      academicYear: '2026/2027',
+      semester: 'Ganjil',
+    },
+  ]);
+
+  const edited = updateAttendanceRecord(initial, {
+    id: 'SIS-2_2026-12-10',
+    date: '2026-12-11',
+    status: 'I',
+    note: 'Izin keluarga',
+    recordedBy: 'Admin',
+  });
+  assert.equal(edited.length, 2);
+  const moved = edited.find((r) => r.studentId === 'SIS-2');
+  assert.equal(moved?.id, 'SIS-2_2026-12-11');
+  assert.equal(moved?.status, 'I');
+  assert.equal(moved?.note, 'Izin keluarga');
+  assert.equal(moved?.version, 2);
+
+  const afterSingleDelete = deleteAttendanceRecords(edited, ['SIS-1_2026-12-10']);
+  assert.equal(afterSingleDelete.length, 1);
+  assert.equal(afterSingleDelete[0]?.studentId, 'SIS-2');
+
+  const afterDateDelete = deleteAttendanceByClassAndDate(afterSingleDelete, 'CLS-1', '2026-12-11');
+  assert.equal(afterDateDelete.length, 0);
+});
+
+test('computeDailyAverage uses 3 daily grade columns (NH1-NH3) in entered and all3 modes', () => {
+  assert.equal(computeDailyAverage({ nh1: 90, nh2: 75, nh3: null }, 'entered'), 82.5);
+  assert.equal(computeDailyAverage({ nh1: 90, nh2: 75, nh3: null }, 'all3'), 55);
+});
+
+test('buildOverallGradeReportRows computes H1-H3, PTS, PAS, finalScore, tied competition ranking, predicate, and remark', () => {
+  const sampleStudents: Student[] = [
+    {
+      id: 'S1',
+      nis: '101',
+      nisn: '',
+      fullName: 'Andi',
+      gender: 'L',
+      birthPlace: '',
+      birthDate: '',
+      address: '',
+      parentName: '',
+      parentPhone: '',
+      parentEmail: '',
+      classId: 'C1',
+      entryYear: '2026',
+      status: 'Aktif',
+      photoUrl: '',
+      academicHistory: [],
+      version: 1,
+      updatedAt: '',
+    },
+    {
+      id: 'S2',
+      nis: '102',
+      nisn: '',
+      fullName: 'Bima',
+      gender: 'L',
+      birthPlace: '',
+      birthDate: '',
+      address: '',
+      parentName: '',
+      parentPhone: '',
+      parentEmail: '',
+      classId: 'C1',
+      entryYear: '2026',
+      status: 'Aktif',
+      photoUrl: '',
+      academicHistory: [],
+      version: 1,
+      updatedAt: '',
+    },
+    {
+      id: 'S3',
+      nis: '103',
+      nisn: '',
+      fullName: 'Citra',
+      gender: 'P',
+      birthPlace: '',
+      birthDate: '',
+      address: '',
+      parentName: '',
+      parentPhone: '',
+      parentEmail: '',
+      classId: 'C1',
+      entryYear: '2026',
+      status: 'Aktif',
+      photoUrl: '',
+      academicHistory: [],
+      version: 1,
+      updatedAt: '',
+    },
+    {
+      id: 'S4',
+      nis: '104',
+      nisn: '',
+      fullName: 'Dina',
+      gender: 'P',
+      birthPlace: '',
+      birthDate: '',
+      address: '',
+      parentName: '',
+      parentPhone: '',
+      parentEmail: '',
+      classId: 'C1',
+      entryYear: '2026',
+      status: 'Aktif',
+      photoUrl: '',
+      academicHistory: [],
+      version: 1,
+      updatedAt: '',
+    },
+  ];
+  const sampleGrades: GradeRecord[] = [
+    {
+      id: 'G1',
+      studentId: 'S1',
+      classId: 'C1',
+      subject: 'Matematika',
+      teacherId: 'T1',
+      academicYear: '2026/2027',
+      semester: 'Ganjil',
+      nh1: 80,
+      nh2: 80,
+      nh3: 80,
+      pts: 80,
+      pas: 80,
+      finalScore: 80,
+      predicate: 'B',
+      passed: true,
+      version: 1,
+      updatedAt: '',
+    },
+    {
+      id: 'G2',
+      studentId: 'S2',
+      classId: 'C1',
+      subject: 'Matematika',
+      teacherId: 'T1',
+      academicYear: '2026/2027',
+      semester: 'Ganjil',
+      nh1: 90,
+      nh2: 92,
+      nh3: 94,
+      pts: 90,
+      pas: 92,
+      finalScore: 91.4,
+      predicate: 'A',
+      passed: true,
+      version: 1,
+      updatedAt: '',
+    },
+    {
+      id: 'G3',
+      studentId: 'S3',
+      classId: 'C1',
+      subject: 'Matematika',
+      teacherId: 'T1',
+      academicYear: '2026/2027',
+      semester: 'Ganjil',
+      nh1: 80,
+      nh2: 80,
+      nh3: 80,
+      pts: 80,
+      pas: 80,
+      finalScore: 80,
+      predicate: 'B',
+      passed: true,
+      version: 1,
+      updatedAt: '',
+    },
+  ];
+
+  const rows = buildOverallGradeReportRows({
+    students: sampleStudents,
+    grades: sampleGrades,
+    subject: 'Matematika',
+    academicYear: '2026/2027',
+    semester: 'Ganjil',
+  });
+
+  assert.equal(rows.length, 4);
+  assert.deepEqual(
+    rows.map((r) => ({ name: r.studentName, rank: r.ranking, finalScore: r.finalScore, pred: r.predicate })),
+    [
+      { name: 'Bima', rank: 1, finalScore: 91.4, pred: 'A' },
+      { name: 'Andi', rank: 2, finalScore: 80, pred: 'B' },
+      { name: 'Citra', rank: 3, finalScore: 80, pred: 'B' },
+      { name: 'Dina', rank: '-', finalScore: '-', pred: '-' },
+    ]
+  );
+  const numericRanks = rows.map((r) => r.ranking).filter((r): r is number => typeof r === 'number');
+  assert.equal(new Set(numericRanks).size, numericRanks.length);
+  assert.equal(rows[0]?.h1, 90);
+  assert.equal(rows[0]?.h2, 92);
+  assert.equal(rows[0]?.h3, 94);
+  assert.equal(rows[0]?.pts, 90);
+  assert.equal(rows[0]?.pas, 92);
+  assert.equal(rows[0]?.remark, 'Tuntas');
+  assert.equal(rows[3]?.remark, '-');
+});
 

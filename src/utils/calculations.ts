@@ -57,13 +57,13 @@ export function validateScoreInput(value: unknown): { valid: boolean; parsed: nu
 }
 
 export function computeDailyAverage(
-  scores: { nh1: number | null; nh2: number | null; nh3: number | null; nh4: number | null },
-  mode: 'entered' | 'all4'
+  scores: { nh1: number | null; nh2: number | null; nh3: number | null; nh4?: number | null },
+  mode: 'entered' | 'all3' | 'all4'
 ): number {
-  const list = [scores.nh1, scores.nh2, scores.nh3, scores.nh4];
-  if (mode === 'all4') {
+  const list = [scores.nh1, scores.nh2, scores.nh3];
+  if (mode === 'all3' || mode === 'all4') {
     const sum = list.reduce<number>((acc, val) => acc + (val ?? 0), 0);
-    return sum / 4;
+    return sum / 3;
   }
   const entered = list.filter((v): v is number => v !== null && !Number.isNaN(v));
   if (entered.length === 0) return 0;
@@ -75,7 +75,7 @@ export function computeFinalScoreAndPredicate(
     nh1: number | null;
     nh2: number | null;
     nh3: number | null;
-    nh4: number | null;
+    nh4?: number | null;
     pts: number | null;
     pas: number | null;
   },
@@ -149,14 +149,109 @@ export function computeGradeStats(records: GradeRecord[]): GradeSummaryStats {
   };
 }
 
+export interface OverallGradeReportRow {
+  studentId: string;
+  studentName: string;
+  h1: number | '-';
+  h2: number | '-';
+  h3: number | '-';
+  pts: number | '-';
+  pas: number | '-';
+  finalScore: number | '-';
+  ranking: number | '-';
+  predicate: 'A' | 'B' | 'C' | 'D' | '-';
+  remark: 'Tuntas' | 'Belum Tuntas' | '-';
+}
+
+export function buildOverallGradeReportRows(params: {
+  students: Student[];
+  grades: GradeRecord[];
+  subject: string;
+  academicYear?: string;
+  semester?: SemesterType;
+}): OverallGradeReportRow[] {
+  const { students, grades, subject, academicYear, semester } = params;
+  const studentMap = new Map<string, GradeRecord>();
+
+  for (const g of grades) {
+    if (g.subject !== subject) continue;
+    if (academicYear && g.academicYear !== academicYear) continue;
+    if (semester && g.semester !== semester) continue;
+    studentMap.set(g.studentId, g);
+  }
+
+  const entries = students.map((student) => {
+    const rec = studentMap.get(student.id);
+    const scored = Boolean(rec && hasAnyGradeScore(rec));
+    const pasNumeric = scored && rec && rec.pas !== null && rec.pas !== undefined ? rec.pas : -Infinity;
+    const ptsNumeric = scored && rec && rec.pts !== null && rec.pts !== undefined ? rec.pts : -Infinity;
+    const dailySum = scored && rec
+      ? (rec.nh1 ?? 0) + (rec.nh2 ?? 0) + (rec.nh3 ?? 0)
+      : -Infinity;
+    return {
+      studentId: student.id,
+      studentName: student.fullName,
+      scored,
+      numericScore: scored && rec ? rec.finalScore : -Infinity,
+      pasNumeric,
+      ptsNumeric,
+      dailySum,
+      h1: scored && rec && rec.nh1 !== null && rec.nh1 !== undefined ? rec.nh1 : ('-' as const),
+      h2: scored && rec && rec.nh2 !== null && rec.nh2 !== undefined ? rec.nh2 : ('-' as const),
+      h3: scored && rec && rec.nh3 !== null && rec.nh3 !== undefined ? rec.nh3 : ('-' as const),
+      pts: scored && rec && rec.pts !== null && rec.pts !== undefined ? rec.pts : ('-' as const),
+      pas: scored && rec && rec.pas !== null && rec.pas !== undefined ? rec.pas : ('-' as const),
+      finalScore: scored && rec ? rec.finalScore : ('-' as const),
+      predicate: scored && rec ? rec.predicate : ('-' as const),
+      remark: scored && rec ? (rec.passed ? ('Tuntas' as const) : ('Belum Tuntas' as const)) : ('-' as const),
+    };
+  });
+
+  entries.sort((a, b) => {
+    if (a.scored !== b.scored) return a.scored ? -1 : 1;
+    if (a.scored && b.scored) {
+      if (b.numericScore !== a.numericScore) return b.numericScore - a.numericScore;
+      if (b.pasNumeric !== a.pasNumeric) return b.pasNumeric - a.pasNumeric;
+      if (b.ptsNumeric !== a.ptsNumeric) return b.ptsNumeric - a.ptsNumeric;
+      if (b.dailySum !== a.dailySum) return b.dailySum - a.dailySum;
+    }
+    const nameCmp = a.studentName.localeCompare(b.studentName, 'id');
+    if (nameCmp !== 0) return nameCmp;
+    return a.studentId.localeCompare(b.studentId);
+  });
+
+  let scoredIndex = 0;
+
+  return entries.map((item) => {
+    let ranking: number | '-' = '-';
+    if (item.scored && typeof item.finalScore === 'number') {
+      scoredIndex += 1;
+      ranking = scoredIndex;
+    }
+
+    return {
+      studentId: item.studentId,
+      studentName: item.studentName,
+      h1: item.h1,
+      h2: item.h2,
+      h3: item.h3,
+      pts: item.pts,
+      pas: item.pas,
+      finalScore: item.finalScore,
+      ranking,
+      predicate: item.predicate,
+      remark: item.remark,
+    };
+  });
+}
+
 export function hasAnyGradeScore(
-  grade: Pick<GradeRecord, 'nh1' | 'nh2' | 'nh3' | 'nh4' | 'pts' | 'pas'>
+  grade: Pick<GradeRecord, 'nh1' | 'nh2' | 'nh3' | 'pts' | 'pas'>
 ): boolean {
   return (
     grade.nh1 !== null ||
     grade.nh2 !== null ||
     grade.nh3 !== null ||
-    grade.nh4 !== null ||
     grade.pts !== null ||
     grade.pas !== null
   );
@@ -282,6 +377,55 @@ export function upsertAttendanceBatch(
     });
   }
   return Array.from(map.values());
+}
+
+export function updateAttendanceRecord(
+  existing: AttendanceRecord[],
+  params: {
+    id: string;
+    date: string;
+    status: AttendanceCode;
+    note: string;
+    recordedBy: string;
+  }
+): AttendanceRecord[] {
+  const target = existing.find((rec) => rec.id === params.id);
+  if (!target) return existing;
+
+  const cleanDate = params.date.trim() || target.date;
+  const nextId = buildAttendanceId(target.studentId, cleanDate);
+  const now = new Date().toISOString();
+  const updated: AttendanceRecord = {
+    ...target,
+    id: nextId,
+    date: cleanDate,
+    status: params.status,
+    note: params.note.trim(),
+    recordedBy: params.recordedBy,
+    version: target.version + 1,
+    updatedAt: now,
+  };
+
+  return existing
+    .filter((rec) => rec.id !== params.id && rec.id !== nextId)
+    .concat(updated);
+}
+
+export function deleteAttendanceRecords(
+  existing: AttendanceRecord[],
+  ids: string[]
+): AttendanceRecord[] {
+  if (ids.length === 0) return existing;
+  const idSet = new Set(ids);
+  return existing.filter((rec) => !idSet.has(rec.id));
+}
+
+export function deleteAttendanceByClassAndDate(
+  existing: AttendanceRecord[],
+  classId: string,
+  date: string
+): AttendanceRecord[] {
+  return existing.filter((rec) => !(rec.classId === classId && rec.date === date));
 }
 
 export function formatCombinedNisNisn(nis?: string, nisn?: string): string {

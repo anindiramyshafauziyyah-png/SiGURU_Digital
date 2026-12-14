@@ -308,10 +308,9 @@ export function createSeedDatabase(): AppDatabase {
       const nh1 = 74 + ((idx * 7) % 24);
       const nh2 = 76 + ((idx * 5) % 22);
       const nh3 = 72 + ((idx * 9) % 26);
-      const nh4 = 78 + ((idx * 4) % 20);
       const pts = 70 + ((idx * 6) % 27);
       const pas = 73 + ((idx * 8) % 25);
-      const computed = computeFinalScoreAndPredicate({ nh1, nh2, nh3, nh4, pts, pas }, gradingFormula);
+      const computed = computeFinalScoreAndPredicate({ nh1, nh2, nh3, pts, pas }, gradingFormula);
       grades.push({
         id: `${student.id}_${subj.subject}_2026/2027_Ganjil`,
         studentId: student.id,
@@ -323,7 +322,6 @@ export function createSeedDatabase(): AppDatabase {
         nh1,
         nh2,
         nh3,
-        nh4,
         pts,
         pas,
         finalScore: computed.finalScore,

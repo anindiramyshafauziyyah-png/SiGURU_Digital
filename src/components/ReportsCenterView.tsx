@@ -13,7 +13,11 @@ import {
   X,
 } from 'lucide-react';
 import type { AppDatabase, ReportSignatureConfig, UserAccount } from '../types';
-import { computeAttendanceStats, formatCombinedNisNisn } from '../utils/calculations';
+import {
+  buildOverallGradeReportRows,
+  computeAttendanceStats,
+  formatCombinedNisNisn,
+} from '../utils/calculations';
 import { exportOfficialPdf, exportToCsv, exportToExcel, exportWordDocument } from '../utils/documents';
 
 type ReportCode =
@@ -28,8 +32,9 @@ type ReportCode =
   | 'I_NILAI_PTS'
   | 'J_NILAI_PAS'
   | 'K_REKAP_NILAI'
-  | 'L_PERANGKAT'
-  | 'M_AKTIVITAS';
+  | 'L_NILAI_KESELURUHAN'
+  | 'M_PERANGKAT'
+  | 'N_AKTIVITAS';
 
 const REPORT_TYPES: Array<{ code: ReportCode; label: string; adminOnly?: boolean }> = [
   { code: 'A_GURU', label: 'A. Laporan Data Guru' },
@@ -43,8 +48,9 @@ const REPORT_TYPES: Array<{ code: ReportCode; label: string; adminOnly?: boolean
   { code: 'I_NILAI_PTS', label: 'I. Laporan Nilai PTS' },
   { code: 'J_NILAI_PAS', label: 'J. Laporan Nilai PAS/ASAS' },
   { code: 'K_REKAP_NILAI', label: 'K. Laporan Rekap Nilai' },
-  { code: 'L_PERANGKAT', label: 'L. Laporan Perangkat Pembelajaran' },
-  { code: 'M_AKTIVITAS', label: 'M. Laporan Aktivitas Pengguna', adminOnly: true },
+  { code: 'L_NILAI_KESELURUHAN', label: 'L. Laporan Nilai Keseluruhan (H1–H3, PTS, PAS, Ranking)' },
+  { code: 'M_PERANGKAT', label: 'M. Laporan Perangkat Pembelajaran' },
+  { code: 'N_AKTIVITAS', label: 'N. Laporan Aktivitas Pengguna', adminOnly: true },
 ];
 
 interface SignaturePadCanvasProps {
@@ -373,10 +379,10 @@ export const ReportsCenterView: React.FC<ReportsCenterViewProps> = ({
         return {
           title: `LAPORAN NILAI HARIAN ${selectedSubject.toUpperCase()} — ${className.toUpperCase()}`,
           subtitle: `Tahun Pelajaran ${db.school.activeYear} · Semester ${db.school.activeSemester}`,
-          headers: ['No', 'Nama Siswa', 'NH1', 'NH2', 'NH3', 'NH4'],
+          headers: ['No', 'Nama Siswa', 'NH1', 'NH2', 'NH3'],
           rows: classStudents.map((s, i) => {
             const g = recs.find((x) => x.studentId === s.id);
-            return [i + 1, s.fullName, g?.nh1 ?? '-', g?.nh2 ?? '-', g?.nh3 ?? '-', g?.nh4 ?? '-'];
+            return [i + 1, s.fullName, g?.nh1 ?? '-', g?.nh2 ?? '-', g?.nh3 ?? '-'];
           }),
         };
       }
@@ -430,14 +436,42 @@ export const ReportsCenterView: React.FC<ReportsCenterViewProps> = ({
           }),
         };
       }
-      case 'L_PERANGKAT':
+      case 'L_NILAI_KESELURUHAN': {
+        const recs = db.grades.filter((g) => g.classId === selectedClassId && g.subject === selectedSubject);
+        const overallRows = buildOverallGradeReportRows({
+          students: classStudents,
+          grades: recs,
+          subject: selectedSubject,
+          academicYear: db.school.activeYear,
+          semester: db.school.activeSemester,
+        });
+        return {
+          title: `LAPORAN NILAI KESELURUHAN ${selectedSubject.toUpperCase()} — ${className.toUpperCase()}`,
+          subtitle: `TA ${db.school.activeYear} · Semester ${db.school.activeSemester} · KKM ${db.school.gradingFormula.kkm} (Harian ${db.school.gradingFormula.dailyWeight}%, PTS ${db.school.gradingFormula.ptsWeight}%, PAS ${db.school.gradingFormula.pasWeight}%)`,
+          headers: ['No', 'Nama Siswa', 'H1', 'H2', 'H3', 'PTS', 'PAS', 'Nilai Akhir', 'Ranking', 'Predikat', 'Keterangan'],
+          rows: overallRows.map((row, idx) => [
+            idx + 1,
+            row.studentName,
+            row.h1,
+            row.h2,
+            row.h3,
+            row.pts,
+            row.pas,
+            row.finalScore,
+            row.ranking,
+            row.predicate,
+            row.remark,
+          ]),
+        };
+      }
+      case 'M_PERANGKAT':
         return {
           title: 'LAPORAN PERANGKAT PEMBELAJARAN GURU',
           subtitle: `Tahun Pelajaran ${db.school.activeYear} · Semester ${db.school.activeSemester}`,
           headers: ['No', 'Judul Dokumen', 'Kategori', 'Mapel', 'Guru Penyusun', 'Format'],
           rows: db.lessonDocuments.map((d, i) => [i + 1, d.title, d.category, d.subject, d.teacherName, d.fileType]),
         };
-      case 'M_AKTIVITAS':
+      case 'N_AKTIVITAS':
         return {
           title: 'LAPORAN AKTIVITAS PENGGUNA SISTEM',
           subtitle: `Log Audit ${db.school.name}`,
@@ -495,7 +529,7 @@ export const ReportsCenterView: React.FC<ReportsCenterViewProps> = ({
     <div className="space-y-6">
       <div>
         <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-          Pusat Laporan Sekolah (A – M)
+          Pusat Laporan Sekolah (A – N)
         </h1>
         <p className="text-sm text-slate-600 dark:text-slate-300">
           Pratinjau laporan resmi lengkap dengan Kop Sekolah, Logo, dan editor Tanda Tangan, lalu ekspor ke PDF, Excel (.xlsx), CSV, atau Word (.docx).

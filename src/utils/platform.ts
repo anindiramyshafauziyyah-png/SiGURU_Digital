@@ -37,6 +37,7 @@ export const NATIVE_BUILD_TARGETS: NativeBuildTarget[] = [
       'npm install && npm run build',
       'npm install --no-save @capacitor/core @capacitor/cli @capacitor/android',
       'npx cap add android && npx cap sync android',
+      'npm run icons:android',
       'cd android && ./gradlew assembleDebug',
     ],
     outputHint: 'android/app/build/outputs/apk/debug/app-debug.apk',

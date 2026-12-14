@@ -39,7 +39,7 @@ export interface GradingFormula {
   ptsWeight: number;   // e.g. 30
   pasWeight: number;   // e.g. 30
   kkm: number;         // e.g. 75
-  dailyMode: 'entered' | 'all4';
+  dailyMode: 'entered' | 'all3' | 'all4';
   predicateA: number;  // >= 90
   predicateB: number;  // >= 80
   predicateC: number;  // >= 70
@@ -222,7 +222,7 @@ export interface GradeRecord {
   nh1: number | null;
   nh2: number | null;
   nh3: number | null;
-  nh4: number | null;
+  nh4?: number | null;
   pts: number | null;
   pas: number | null;
   finalScore: number;

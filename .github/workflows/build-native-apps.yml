@@ -19,6 +19,8 @@ jobs:
       - run: npm run build
       - run: npm install --no-save --legacy-peer-deps @capacitor/cli @capacitor/android
       - run: '[ -d android ] || npx cap add android && npx cap sync android'
+      - name: Apply SMAN 1 CILAMAYA Android Icons
+        run: npx tsx scripts/generate-android-icons.ts
       - name: Build Debug APK
         working-directory: android
         run: ./gradlew assembleDebug
