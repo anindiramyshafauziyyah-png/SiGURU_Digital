@@ -6,6 +6,7 @@ import {
   buildStudentTemplateRow,
   computeAttendanceChartByPeriod,
   computeAttendanceStats,
+  computeDashboardAnalytics,
   computeDashboardSummary,
   computeFinalScoreAndPredicate,
   computeGradeStats,
@@ -653,4 +654,185 @@ test('computeGradesAnalytics computes subject, class, component averages, and pr
   assert.equal(analytics.predicateDistribution.find((p) => p.predicate === 'A')?.count, 1);
   assert.equal(analytics.predicateDistribution.find((p) => p.predicate === 'A')?.percentage, 100);
 });
+
+test('computeDashboardAnalytics filters KPI, donuts, and daily/monthly attendance by class, semester, and year', () => {
+  const teachers: Teacher[] = [
+    {
+      id: 'T1',
+      nip: '',
+      nuptk: '',
+      fullName: 'Pak Budi',
+      birthPlace: '',
+      birthDate: '',
+      gender: 'L',
+      address: '',
+      phone: '',
+      email: '',
+      lastEducation: 'S1',
+      employmentStatus: 'PNS',
+      subject: 'Matematika',
+      position: 'Guru',
+      photoUrl: '',
+      username: 'budi',
+      isActive: true,
+      version: 1,
+      updatedAt: '2026-07-01T00:00:00Z',
+    },
+  ];
+  const classes: SchoolClass[] = [
+    {
+      id: 'C1',
+      gradeLevel: 'X',
+      major: 'Merdeka',
+      name: 'X-1',
+      academicYear: '2026/2027',
+      capacity: 36,
+      homeroomTeacherId: 'T1',
+      version: 1,
+      updatedAt: '2026-07-01T00:00:00Z',
+    },
+    {
+      id: 'C2',
+      gradeLevel: 'XI',
+      major: 'IPA',
+      name: 'XI-1',
+      academicYear: '2025/2026',
+      capacity: 36,
+      homeroomTeacherId: '',
+      version: 1,
+      updatedAt: '2025-07-01T00:00:00Z',
+    },
+  ];
+  const mkStudent = (id: string, classId: string, gender: 'L' | 'P'): Student => ({
+    id,
+    nis: '',
+    nisn: '',
+    fullName: `Siswa ${id}`,
+    gender,
+    birthPlace: '',
+    birthDate: '',
+    address: '',
+    parentName: '',
+    parentPhone: '',
+    parentEmail: '',
+    classId,
+    entryYear: '2026',
+    status: 'Aktif',
+    photoUrl: '',
+    academicHistory: [],
+    version: 1,
+    updatedAt: '2026-07-01T00:00:00Z',
+  });
+  const students = [mkStudent('S1', 'C1', 'L'), mkStudent('S2', 'C2', 'P')];
+  const attendance: AttendanceRecord[] = [
+    {
+      id: 'S1_2026-10-05',
+      studentId: 'S1',
+      classId: 'C1',
+      date: '2026-10-05',
+      status: 'H',
+      note: '',
+      recordedBy: 'Admin',
+      academicYear: '2026/2027',
+      semester: 'Ganjil',
+      version: 1,
+      updatedAt: '2026-10-05T00:00:00Z',
+    },
+    {
+      id: 'S2_2026-02-10',
+      studentId: 'S2',
+      classId: 'C2',
+      date: '2026-02-10',
+      status: 'A',
+      note: '',
+      recordedBy: 'Admin',
+      academicYear: '2025/2026',
+      semester: 'Genap',
+      version: 1,
+      updatedAt: '2026-02-10T00:00:00Z',
+    },
+  ];
+  const grades: GradeRecord[] = [
+    {
+      id: 'G1',
+      studentId: 'S1',
+      classId: 'C1',
+      subject: 'Matematika',
+      teacherId: 'T1',
+      academicYear: '2026/2027',
+      semester: 'Ganjil',
+      nh1: 88,
+      nh2: null,
+      nh3: null,
+      nh4: null,
+      pts: 85,
+      pas: 90,
+      finalScore: 87.7,
+      predicate: 'B',
+      passed: true,
+      version: 1,
+      updatedAt: '2026-10-10T00:00:00Z',
+    },
+    {
+      id: 'G2',
+      studentId: 'S2',
+      classId: 'C2',
+      subject: 'Fisika',
+      teacherId: 'T1',
+      academicYear: '2025/2026',
+      semester: 'Genap',
+      nh1: 60,
+      nh2: null,
+      nh3: null,
+      nh4: null,
+      pts: 62,
+      pas: 64,
+      finalScore: 61.8,
+      predicate: 'D',
+      passed: false,
+      version: 1,
+      updatedAt: '2026-02-20T00:00:00Z',
+    },
+  ];
+
+  const all = computeDashboardAnalytics({
+    teachers,
+    classes,
+    students,
+    attendance,
+    grades,
+    activeYear: '2026/2027',
+    filters: { classId: 'ALL', semester: 'ALL', academicYear: 'ALL' },
+    today: '2026-10-05',
+  });
+  assert.equal(all.teacherCount, 1);
+  assert.equal(all.studentCount, 2);
+  assert.equal(all.classCount, 2);
+  assert.equal(all.attendanceStats.total, 2);
+  assert.equal(all.attendanceStats.presentRate, 50);
+  assert.equal(all.gradePassedCount, 1);
+  assert.equal(all.gradeFailedCount, 1);
+  assert.equal(all.dailyAttendance.length, 2);
+  assert.equal(all.monthlyAttendance.length, 2);
+
+  const filteredGanjilC1 = computeDashboardAnalytics({
+    teachers,
+    classes,
+    students,
+    attendance,
+    grades,
+    activeYear: '2026/2027',
+    filters: { classId: 'C1', semester: 'Ganjil', academicYear: '2026/2027' },
+    today: '2026-10-05',
+  });
+  assert.equal(filteredGanjilC1.studentCount, 1);
+  assert.equal(filteredGanjilC1.classCount, 1);
+  assert.equal(filteredGanjilC1.attendanceStats.H, 1);
+  assert.equal(filteredGanjilC1.attendanceStats.presentRate, 100);
+  assert.equal(filteredGanjilC1.gradePassedCount, 1);
+  assert.equal(filteredGanjilC1.gradeFailedCount, 0);
+  assert.equal(filteredGanjilC1.dailyAttendance.length, 1);
+  assert.equal(filteredGanjilC1.monthlyAttendance.length, 1);
+});
+
 

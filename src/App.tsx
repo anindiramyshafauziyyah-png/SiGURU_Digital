@@ -264,63 +264,83 @@ function GuruAdminProApp() {
         </div>
       </aside>
 
-      {/* Mobile Drawer */}
+      {/* Mobile Bottom-Sheet Navigation Drawer */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden bg-slate-950/50 backdrop-blur-sm flex">
-          <div className="w-72 max-w-[85vw] glass-sidebar h-full flex flex-col p-4">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-200/70 dark:border-slate-700/60">
-              <span className="font-display font-bold text-base text-slate-900 dark:text-white">
-                GURU ADMIN PRO
-              </span>
-              <button type="button" onClick={() => setMobileMenuOpen(false)} aria-label="Tutup menu" className="p-1.5 rounded-lg">
+        <div
+          className="fixed inset-0 z-50 lg:hidden bg-slate-950/55 backdrop-blur-sm flex items-end"
+          onClick={() => setMobileMenuOpen(false)}
+        >
+          <div
+            className="w-full max-h-[84vh] rounded-t-3xl glass-surface border-t border-white/60 dark:border-slate-700/70 flex flex-col p-4 pb-6 shadow-2xl animate-glass-enter"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-10 h-1.5 rounded-full bg-slate-300/90 dark:bg-slate-600 mx-auto mb-3 shrink-0" />
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200/70 dark:border-slate-700/60">
+              <div className="min-w-0">
+                <p className="font-display font-bold text-base text-slate-900 dark:text-white truncate">
+                  Menu Navigasi
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {currentUser.fullName} · {currentUser.role === 'admin' ? 'Administrator' : 'Guru'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Tutup menu"
+                className="p-2 rounded-xl min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-white/60 dark:hover:bg-slate-800/60 cursor-pointer"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <nav aria-label="Menu Mobile" className="flex-1 overflow-y-auto py-3 space-y-1">
+
+            <nav aria-label="Menu Mobile" className="flex-1 overflow-y-auto py-3 grid grid-cols-2 gap-2">
               {visibleNavItems.map((item) => (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => navigateTo(item.id)}
-                  className={`w-full px-3.5 py-2.5 rounded-xl text-left text-xs font-semibold flex items-center gap-3 ${
+                  className={`w-full px-3 py-2.5 min-h-[44px] rounded-xl text-left text-xs font-semibold flex items-center gap-2.5 transition-colors cursor-pointer ${
                     activeNav === item.id
                       ? 'nav-item-active'
-                      : 'text-slate-700 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-800/60'
+                      : 'bg-white/50 dark:bg-slate-900/50 text-slate-700 dark:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/70'
                   }`}
                 >
-                  {item.icon}
-                  <span>{item.label}</span>
+                  <span className="shrink-0">{item.icon}</span>
+                  <span className="truncate">{item.label}</span>
                 </button>
               ))}
             </nav>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                setLogoutConfirmOpen(true);
-              }}
-              className="mt-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-red-600 bg-red-500/10 flex items-center gap-2"
-            >
-              <LogOut className="w-4 h-4" />
-              <span>Keluar Sesi</span>
-            </button>
+
+            <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/60 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setLogoutConfirmOpen(true);
+                }}
+                className="flex-1 px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold text-red-600 dark:text-red-400 bg-red-500/10 flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Keluar Sesi</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold border border-slate-300/70 dark:border-slate-700 cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
           </div>
         </div>
       )}
 
       {/* Main Content Area */}
       <div className="flex-1 lg:pl-64 flex flex-col min-h-screen min-w-0 overflow-x-hidden">
-        {/* Clean 3-Zone Top Bar */}
+        {/* Clean Top Bar (mobile menu trigger moved to bottom bar for thumb reach) */}
         <header className="sticky top-0 z-20 glass-surface border-b border-white/60 dark:border-slate-700/60 px-3.5 sm:px-8 py-2.5 sm:py-3 flex items-center justify-between gap-2 sm:gap-4 no-print">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Buka menu navigasi"
-              className="lg:hidden p-2 rounded-xl hover:bg-white/60 dark:hover:bg-slate-800/60 min-w-[40px] min-h-[40px] flex items-center justify-center cursor-pointer"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
             <span className="font-display font-semibold text-sm sm:text-base text-slate-900 dark:text-white truncate">
               {visibleNavItems.find((i) => i.id === activeNav)?.label ?? 'Dashboard'}
             </span>
@@ -1032,8 +1052,108 @@ function GuruAdminProApp() {
         </div>
       )}
 
-      {/* Back to Previous Page Floating Navigation (Bottom-Right Corner) */}
-      <div className="fixed bottom-5 right-5 z-40 no-print">
+      {/* Mobile Fixed Bottom Navigation Dock (Thumb-Zone Ergonomics) */}
+      <nav
+        aria-label="Navigasi Bawah"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 glass-surface border-t border-white/60 dark:border-slate-700/70 px-2 py-1.5 no-print"
+      >
+        <div className="grid grid-cols-5 items-center gap-1 max-w-lg mx-auto">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((prev) => !prev)}
+            aria-label="Buka semua menu"
+            aria-expanded={mobileMenuOpen}
+            className={`min-h-[44px] py-1 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+              mobileMenuOpen
+                ? 'nav-item-active'
+                : 'text-slate-700 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-800/60'
+            }`}
+          >
+            <Menu className="w-5 h-5 shrink-0" />
+            <span>Menu</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigateTo('dashboard')}
+            aria-current={activeNav === 'dashboard' ? 'page' : undefined}
+            className={`min-h-[44px] py-1 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+              activeNav === 'dashboard'
+                ? 'nav-item-active'
+                : 'text-slate-700 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-800/60'
+            }`}
+          >
+            <LayoutDashboard className="w-5 h-5 shrink-0" />
+            <span>Dashboard</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigateTo(visibleIdSet.has('attendance') ? 'attendance' : 'class-roster')}
+            aria-current={
+              activeNav === (visibleIdSet.has('attendance') ? 'attendance' : 'class-roster')
+                ? 'page'
+                : undefined
+            }
+            className={`min-h-[44px] py-1 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+              activeNav === (visibleIdSet.has('attendance') ? 'attendance' : 'class-roster')
+                ? 'nav-item-active'
+                : 'text-slate-700 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-800/60'
+            }`}
+          >
+            {visibleIdSet.has('attendance') ? (
+              <CalendarCheck className="w-5 h-5 shrink-0" />
+            ) : (
+              <Users className="w-5 h-5 shrink-0" />
+            )}
+            <span>{visibleIdSet.has('attendance') ? 'Absensi' : 'Kelas'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigateTo(visibleIdSet.has('grades') ? 'grades' : 'settings')}
+            aria-current={
+              activeNav === (visibleIdSet.has('grades') ? 'grades' : 'settings')
+                ? 'page'
+                : undefined
+            }
+            className={`min-h-[44px] py-1 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+              activeNav === (visibleIdSet.has('grades') ? 'grades' : 'settings')
+                ? 'nav-item-active'
+                : 'text-slate-700 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-800/60'
+            }`}
+          >
+            {visibleIdSet.has('grades') ? (
+              <ClipboardList className="w-5 h-5 shrink-0" />
+            ) : (
+              <Settings className="w-5 h-5 shrink-0" />
+            )}
+            <span>{visibleIdSet.has('grades') ? 'Nilai' : 'Setelan'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={goBack}
+            disabled={!backTarget}
+            aria-label={
+              backTarget
+                ? `Kembali ke halaman sebelumnya: ${NAV_LABELS[backTarget]}`
+                : 'Sudah di halaman awal'
+            }
+            className={`min-h-[44px] py-1 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold whitespace-nowrap transition-colors ${
+              backTarget
+                ? 'text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-slate-800/60 cursor-pointer'
+                : 'text-slate-400 dark:text-slate-600 opacity-50 cursor-not-allowed'
+            }`}
+          >
+            <ArrowLeft className="w-5 h-5 shrink-0" />
+            <span>Kembali</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Back to Previous Page Floating Navigation (Desktop Bottom-Right Corner) */}
+      <div className="hidden lg:block fixed bottom-5 right-5 z-40 no-print">
         <button
           type="button"
           onClick={goBack}

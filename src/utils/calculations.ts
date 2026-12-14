@@ -764,14 +764,18 @@ export function computeAttendanceChartByPeriod(params: {
   students: Student[];
   period: AttendanceChartPeriod;
   classId?: string;
+  academicYear?: string;
+  semester?: string;
 }): AttendanceChartPoint[] {
-  const { attendance, students, period, classId } = params;
+  const { attendance, students, period, classId, academicYear, semester } = params;
   if (students.length === 0) return [];
   const studentIdSet = new Set(students.map((s) => s.id));
 
   const filtered = attendance.filter((a) => {
     if (!studentIdSet.has(a.studentId)) return false;
     if (classId && classId !== 'ALL' && a.classId !== classId) return false;
+    if (academicYear && academicYear !== 'ALL' && a.academicYear !== academicYear) return false;
+    if (semester && semester !== 'ALL' && a.semester !== semester) return false;
     return true;
   });
 
@@ -875,14 +879,18 @@ export function computeGradesAnalytics(params: {
   classes: SchoolClass[];
   classId?: string;
   subject?: string;
+  academicYear?: string;
+  semester?: string;
 }): GradeAnalyticsSummary {
-  const { grades, students, classes, classId, subject } = params;
+  const { grades, students, classes, classId, subject, academicYear, semester } = params;
   const studentIdSet = new Set(students.map((s) => s.id));
   const validGrades = students.length
     ? grades.filter((g) => {
         if (!studentIdSet.has(g.studentId) || !hasAnyGradeScore(g)) return false;
         if (classId && classId !== 'ALL' && g.classId !== classId) return false;
         if (subject && subject !== 'ALL' && g.subject !== subject) return false;
+        if (academicYear && academicYear !== 'ALL' && g.academicYear !== academicYear) return false;
+        if (semester && semester !== 'ALL' && g.semester !== semester) return false;
         return true;
       })
     : [];
@@ -946,3 +954,139 @@ export function computeGradesAnalytics(params: {
     predicateDistribution,
   };
 }
+
+export interface DashboardFilterOptions {
+  classId: string;
+  semester: string;
+  academicYear: string;
+}
+
+export interface DashboardAnalyticsResult {
+  availableYears: string[];
+  availableClasses: SchoolClass[];
+  teacherCount: number;
+  totalTeacherCount: number;
+  studentCount: number;
+  maleCount: number;
+  femaleCount: number;
+  classCount: number;
+  homeroomCount: number;
+  attendanceStats: AttendanceStats;
+  todayAttendanceStats: AttendanceStats;
+  studentsPerClass: ClassStudentChartItem[];
+  dailyAttendance: AttendanceChartPoint[];
+  monthlyAttendance: AttendanceChartPoint[];
+  gradeAnalytics: GradeAnalyticsSummary;
+  gradePassedCount: number;
+  gradeFailedCount: number;
+}
+
+export function computeDashboardAnalytics(params: {
+  teachers: Teacher[];
+  classes: SchoolClass[];
+  students: Student[];
+  attendance: AttendanceRecord[];
+  grades: GradeRecord[];
+  activeYear: string;
+  filters: DashboardFilterOptions;
+  today?: string;
+}): DashboardAnalyticsResult {
+  const { teachers, classes, students, attendance, grades, activeYear, filters } = params;
+  const today = params.today ?? new Date().toISOString().slice(0, 10);
+
+  const yearSet = new Set<string>();
+  if (activeYear.trim()) yearSet.add(activeYear.trim());
+  for (const c of classes) if (c.academicYear.trim()) yearSet.add(c.academicYear.trim());
+  for (const a of attendance) if (a.academicYear.trim()) yearSet.add(a.academicYear.trim());
+  for (const g of grades) if (g.academicYear.trim()) yearSet.add(g.academicYear.trim());
+  const availableYears = Array.from(yearSet).sort((a, b) => b.localeCompare(a));
+
+  const yearFilter = filters.academicYear || 'ALL';
+  const semFilter = filters.semester || 'ALL';
+  const classFilter = filters.classId || 'ALL';
+
+  const classesInYear = classes.filter(
+    (c) => yearFilter === 'ALL' || c.academicYear === yearFilter
+  );
+  const filteredClasses = classesInYear.filter(
+    (c) => classFilter === 'ALL' || c.id === classFilter
+  );
+  const filteredClassIdSet = new Set(filteredClasses.map((c) => c.id));
+
+  const restrictStudentsByClass = classFilter !== 'ALL' || yearFilter !== 'ALL';
+  const activeStudents = students.filter((s) => {
+    if (s.status !== 'Aktif') return false;
+    if (restrictStudentsByClass) return filteredClassIdSet.has(s.classId);
+    return true;
+  });
+
+  const scopedStudentsForRecords = students.filter((s) => {
+    if (restrictStudentsByClass) return filteredClassIdSet.has(s.classId);
+    return true;
+  });
+  const scopedStudentIdSet = new Set(scopedStudentsForRecords.map((s) => s.id));
+
+  const filteredAttendance = attendance.filter((a) => {
+    if (!scopedStudentIdSet.has(a.studentId)) return false;
+    if (classFilter !== 'ALL' && a.classId !== classFilter) return false;
+    if (yearFilter !== 'ALL' && a.academicYear !== yearFilter) return false;
+    if (semFilter !== 'ALL' && a.semester !== semFilter) return false;
+    return true;
+  });
+
+  const attendanceStats = computeAttendanceStats(filteredAttendance);
+  const todayAttendanceStats = computeAttendanceStats(
+    filteredAttendance.filter((a) => a.date === today)
+  );
+
+  const studentsPerClass = computeStudentsPerClassChart(students, filteredClasses);
+  const dailyAttendance = computeAttendanceChartByPeriod({
+    attendance,
+    students: scopedStudentsForRecords,
+    period: 'daily',
+    classId: classFilter,
+    academicYear: yearFilter,
+    semester: semFilter,
+  });
+  const monthlyAttendance = computeAttendanceChartByPeriod({
+    attendance,
+    students: scopedStudentsForRecords,
+    period: 'monthly',
+    classId: classFilter,
+    academicYear: yearFilter,
+    semester: semFilter,
+  });
+
+  const gradeAnalytics = computeGradesAnalytics({
+    grades,
+    students: scopedStudentsForRecords,
+    classes: filteredClasses,
+    classId: classFilter,
+    academicYear: yearFilter,
+    semester: semFilter,
+  });
+
+  const gradePassedCount = gradeAnalytics.stats.passedCount;
+  const gradeFailedCount = Math.max(0, gradeAnalytics.stats.count - gradePassedCount);
+
+  return {
+    availableYears,
+    availableClasses: classesInYear,
+    teacherCount: teachers.filter((t) => t.isActive).length,
+    totalTeacherCount: teachers.length,
+    studentCount: activeStudents.length,
+    maleCount: activeStudents.filter((s) => s.gender === 'L').length,
+    femaleCount: activeStudents.filter((s) => s.gender === 'P').length,
+    classCount: filteredClasses.length,
+    homeroomCount: filteredClasses.filter((c) => Boolean(c.homeroomTeacherId)).length,
+    attendanceStats,
+    todayAttendanceStats,
+    studentsPerClass,
+    dailyAttendance,
+    monthlyAttendance,
+    gradeAnalytics,
+    gradePassedCount,
+    gradeFailedCount,
+  };
+}
+

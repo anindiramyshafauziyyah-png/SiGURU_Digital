@@ -386,11 +386,54 @@ html.dark .glossy-v4-well {
   color: #ffffff;
 }
 
+/* Glossy Dark Navy Dashboard Glassmorphism Surfaces */
+.navy-glass-stage {
+  background:
+    radial-gradient(circle at 12% 8%, rgba(6, 182, 212, 0.20), transparent 40%),
+    radial-gradient(circle at 86% 12%, rgba(168, 85, 247, 0.18), transparent 42%),
+    radial-gradient(circle at 52% 94%, rgba(37, 99, 235, 0.22), transparent 52%),
+    radial-gradient(circle at 92% 78%, rgba(249, 115, 22, 0.10), transparent 36%),
+    linear-gradient(145deg, #040917 0%, #091530 52%, #050b1a 100%);
+  border: 1px solid rgba(56, 189, 248, 0.18);
+  box-shadow: 0 28px 64px -22px rgba(2, 6, 23, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.navy-glass-card {
+  background: linear-gradient(155deg, rgba(17, 32, 68, 0.68) 0%, rgba(8, 17, 40, 0.62) 100%);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 18px 40px -18px rgba(0, 0, 0, 0.72);
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), border-color 200ms ease, box-shadow 200ms ease;
+}
+
+.navy-glass-card:hover {
+  border-color: rgba(56, 189, 248, 0.32);
+}
+
+.navy-glass-well {
+  background: rgba(6, 13, 30, 0.58);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.donut-segment-animate {
+  transition:
+    stroke-dasharray 650ms cubic-bezier(0.16, 1, 0.3, 1),
+    stroke-dashoffset 650ms cubic-bezier(0.16, 1, 0.3, 1),
+    stroke-width 180ms ease,
+    filter 180ms ease;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .glossy-v4-tile,
   .glossy-v4-panel,
   .glossy-v4-well,
   .glass-surface,
+  .navy-glass-card,
+  .donut-segment-animate,
   .btn-theme-primary,
   .animate-glass-enter,
   body {
