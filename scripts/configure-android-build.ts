@@ -82,19 +82,20 @@ fun extraStr(name: String, default: String): String =
 
 android {
     namespace = "${APP_NAMESPACE}"
-    compileSdk = extraInt("compileSdkVersion", 35)
+    compileSdk = extraInt("compileSdkVersion", 37)
 
     defaultConfig {
         applicationId = "${APP_NAMESPACE}"
-        minSdk = extraInt("minSdkVersion", 24)
-        targetSdk = extraInt("targetSdkVersion", 35)
+        minSdk = extraInt("minSdkVersion", 26)
+        targetSdk = extraInt("targetSdkVersion", 37)
         versionCode = ${versionCode}
         versionName = "${versionName}"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        androidResources {
-            // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
-            ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
-        }
+    }
+
+    androidResources {
+        // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
     }
 
     buildFeatures {
@@ -167,22 +168,15 @@ android {
     }${kotlinOptionsBlock}
 }
 
-repositories {
-    flatDir {
-        dirs("../capacitor-cordova-android-plugins/src/main/libs", "libs")
-    }
-}
-
 dependencies {
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar"))))
-    implementation("androidx.appcompat:appcompat:\${extraStr("androidxAppCompatVersion", "1.7.0")}")
-    implementation("androidx.coordinatorlayout:coordinatorlayout:\${extraStr("androidxCoordinatorLayoutVersion", "1.2.0")}")
-    implementation("androidx.core:core-splashscreen:\${extraStr("coreSplashScreenVersion", "1.0.1")}")
+    implementation("androidx.appcompat:appcompat:\${extraStr("androidxAppCompatVersion", "1.8.0")}")
+    implementation("androidx.coordinatorlayout:coordinatorlayout:\${extraStr("androidxCoordinatorLayoutVersion", "1.3.0")}")
+    implementation("androidx.core:core-splashscreen:\${extraStr("coreSplashScreenVersion", "1.2.0")}")
     implementation(project(":capacitor-android"))
     testImplementation("junit:junit:\${extraStr("junitVersion", "4.13.2")}")
-    androidTestImplementation("androidx.test.ext:junit:\${extraStr("androidxJunitVersion", "1.2.1")}")
-    androidTestImplementation("androidx.test.espresso:espresso-core:\${extraStr("androidxEspressoCoreVersion", "3.6.1")}")
-    implementation(project(":capacitor-cordova-android-plugins"))
+    androidTestImplementation("androidx.test.ext:junit:\${extraStr("androidxJunitVersion", "1.3.0")}")
+    androidTestImplementation("androidx.test.espresso:espresso-core:\${extraStr("androidxEspressoCoreVersion", "3.7.0")}")
 }
 
 apply(from = "capacitor.build.gradle")

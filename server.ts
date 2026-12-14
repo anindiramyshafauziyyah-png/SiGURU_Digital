@@ -557,9 +557,13 @@ app.get('/api/github/workflows', async (req, res) => {
           updated_at?: string;
         }>;
       };
-      const apkAsset = (relData.assets || []).find((a) =>
+      const apkAssets = (relData.assets || []).filter((a) =>
         a.name.toLowerCase().endsWith('.apk'),
       );
+      const apkAsset =
+        apkAssets.find((a) => a.name === 'GURU-ADMIN-PRO.apk') ||
+        apkAssets.find((a) => !a.name.toLowerCase().includes('-dev.apk')) ||
+        apkAssets[0];
       if (apkAsset && relData.html_url) {
         const bodyText = relData.body || '';
         const shaMatch = bodyText.match(/SHA-256 Fingerprint:\*?\*?\s*`([^`]+)`/i);

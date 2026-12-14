@@ -57,6 +57,8 @@ test('generateAppBuildGradleKts configures user and dev productFlavors cleanly f
   assert.match(ktsAgp9, /id\("com\.android\.application"\)/);
   assert.doesNotMatch(ktsAgp9, /org\.jetbrains\.kotlin\.android/);
   assert.doesNotMatch(ktsAgp9, /kotlinOptions/);
+  assert.doesNotMatch(ktsAgp9, /capacitor-cordova-android-plugins/);
+  assert.match(ktsAgp9, /androidResources \{/);
   assert.match(ktsAgp9, /flavorDimensions \+= "environment"/);
   assert.match(ktsAgp9, /create\("user"\)/);
   assert.match(ktsAgp9, /applicationId = "id\.sch\.guruadminpro\.app"/);
